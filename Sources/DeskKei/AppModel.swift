@@ -71,6 +71,59 @@ struct FuturesTick {
     let at: Date
 }
 
+/// 관심종목의 현재가와 1일 분봉. 실시간 체결이 잦아, 바뀐 뒤 최대 0.25초에 한 번만 화면에 알린다.
+@MainActor
+final class WatchQuotes: ObservableObject {
+    private(set) var prices: [String: KisPrice] = [:]
+    private(set) var charts: [String: [MinuteBar]] = [:]
+    private var notifyPending = false
+
+    func setPrice(_ code: String, _ price: KisPrice) {
+        prices[code] = price
+        scheduleNotify()
+    }
+
+    func resetPrices() {
+        prices = [:]
+        scheduleNotify()
+    }
+
+    func resetCharts() {
+        charts = [:]
+        scheduleNotify()
+    }
+
+    /// 조회하는 사이 실시간으로 이어 붙인 점이 더 최신이면 남긴다.
+    func mergeChart(_ code: String, _ bars: [MinuteBar]) {
+        let newest = bars.last?.minute ?? -1
+        charts[code] = bars + (charts[code] ?? []).filter { $0.minute > newest }
+        scheduleNotify()
+    }
+
+    func appendLive(code: String, minute: Int, price: Int) {
+        guard var bars = charts[code] else { return }
+        MinuteChart.upsert(&bars, minute: minute, price: price)
+        charts[code] = bars
+        scheduleNotify()
+    }
+
+    /// 15:30 정규장 종가. 오늘 1분봉에서 15:30 이전 마지막 봉의 가격이다. 분봉을 아직 못 받았으면 nil.
+    func regularClose(_ code: String) -> Int? {
+        guard let bar = charts[code]?.last(where: { $0.minute <= 15 * 60 + 30 && $0.minute >= 9 * 60 }), bar.price > 0 else { return nil }
+        return bar.price
+    }
+
+    private func scheduleNotify() {
+        guard !notifyPending else { return }
+        notifyPending = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+            guard let self else { return }
+            notifyPending = false
+            objectWillChange.send()
+        }
+    }
+}
+
 @MainActor
 final class AppModel: ObservableObject {
     // 화면 상태
@@ -114,9 +167,9 @@ final class AppModel: ObservableObject {
         }
     }
     /// 관심종목에 보여 줄 현재가. 정규장·애프터는 KRX, NXT 프리마켓(08:00~08:50)에는 NXT 가격이다.
-    @Published private(set) var krxPrices: [String: KisPrice] = [:]
     @Published private(set) var priceLoading = false
-    @Published private(set) var charts: [String: [MinuteBar]] = [:]
+    /// 관심종목의 시세·분봉. 체결마다 바뀌어 화면 전체가 아닌 관심종목 행만 구독한다.
+    let quotes = WatchQuotes()
 
     // 실시간 / 주문
     @Published private(set) var wsConnected = false
@@ -319,7 +372,7 @@ final class AppModel: ObservableObject {
         guard name != marketAccountName else { return }
         marketAccountName = name
         persistAccounts()
-        krxPrices = [:]
+        quotes.resetPrices()
         Task { await startSession() }
     }
 
@@ -385,7 +438,7 @@ final class AppModel: ObservableObject {
 
     private func accountChanged() {
         assetsVersion += 1
-        krxPrices = [:]
+        quotes.resetPrices()
         Task { await startSession() }
     }
 
@@ -428,7 +481,7 @@ final class AppModel: ObservableObject {
     private func groupChanged(from old: Int) {
         guard old != activeGroup else { return }
         saveState()
-        krxPrices = [:]
+        quotes.resetPrices()
         loadGroupPrices()
         if tab == .watchlist { applySubscription() }
     }
@@ -447,7 +500,7 @@ final class AppModel: ObservableObject {
                 await client.prices(codes: list, market: market) { code, p in
                     Task { @MainActor in
                         guard let self, self.activeGroup == group else { return }
-                        self.krxPrices[code] = p
+                        self.quotes.setPrice(code, p)
                         self.priceLoadedAt = Date()
                     }
                 }
@@ -467,7 +520,7 @@ final class AppModel: ObservableObject {
         let today = MarketClock.todayString()
         if chartDay != today {
             chartDay = today
-            charts = [:]
+            quotes.resetCharts()
             chartFetchedAt = [:]
         }
         let codes = currentCodes.filter { code in
@@ -484,29 +537,19 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// 15:30 정규장 종가. 오늘 1분봉에서 15:30 이전 마지막 봉의 가격이다. 분봉을 아직 못 받았으면 nil.
-    func regularClose(_ code: String) -> Int? {
-        guard let bar = charts[code]?.last(where: { $0.minute <= 15 * 60 + 30 && $0.minute >= 9 * 60 }), bar.price > 0 else { return nil }
-        return bar.price
-    }
-
     private func setChart(_ code: String, _ bars: [MinuteBar]) {
-        // 조회하는 사이 실시간으로 이어 붙인 점이 더 최신이면 남긴다.
-        let newest = bars.last?.minute ?? -1
-        charts[code] = bars + (charts[code] ?? []).filter { $0.minute > newest }
+        quotes.mergeChart(code, bars)
         chartFetchedAt[code] = Date()
     }
 
     private func appendLive(code: String, price: Int) {
-        guard var bars = charts[code] else { return }
-        MinuteChart.upsert(&bars, minute: MarketClock.minutes(Date()), price: price)
-        charts[code] = bars
+        quotes.appendLive(code: code, minute: MarketClock.minutes(Date()), price: price)
     }
 
     private func fetchSingle(_ code: String) {
         guard let client = marketClient else { return }
         Task {
-            if let p = try? await client.price(code: code, market: priceMarket(for: code)) { krxPrices[code] = p }
+            if let p = try? await client.price(code: code, market: priceMarket(for: code)) { quotes.setPrice(code, p) }
         }
     }
 
@@ -706,7 +749,7 @@ final class AppModel: ObservableObject {
                 let prev = t.price - (t.sign == "4" || t.sign == "5" ? -t.change : t.change)
                 let price = KisPrice(price: t.price, prevPrice: prev, change: t.change, sign: t.sign, rate: t.rate,
                                      open: t.open, high: t.high, low: t.low, volume: t.volume)
-                krxPrices[t.code] = price
+                quotes.setPrice(t.code, price)
                 appendLive(code: t.code, price: t.price)
             }
         case .orderBook(let book):

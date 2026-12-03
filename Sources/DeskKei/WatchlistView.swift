@@ -11,8 +11,7 @@ struct WatchlistView: View {
             groupTabs
             Divider()
             if model.priceLoading {
-                Text("현재가 조회 중… (\(model.krxPrices.count)/\(model.currentCodes.count))")
-                    .font(.caption).foregroundStyle(.secondary).padding(.vertical, 4)
+                PriceLoadingLabel(quotes: model.quotes, total: model.currentCodes.count)
             }
             header
             Divider()
@@ -26,7 +25,7 @@ struct WatchlistView: View {
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         ForEach(model.currentCodes, id: \.self) { code in
-                            WatchRow(code: code)
+                            WatchRow(quotes: model.quotes, code: code)
                             Divider()
                         }
                     }
@@ -86,18 +85,29 @@ private struct GroupID: Identifiable {
     var id: Int { index }
 }
 
+private struct PriceLoadingLabel: View {
+    @ObservedObject var quotes: WatchQuotes
+    let total: Int
+
+    var body: some View {
+        Text("현재가 조회 중… (\(quotes.prices.count)/\(total))")
+            .font(.caption).foregroundStyle(.secondary).padding(.vertical, 4)
+    }
+}
+
 private struct WatchRow: View {
     static let chartWidth: CGFloat = 84
     /// 애프터 시간에 첫 줄에 남기는 15:30 종가는 흐리게 보여 준다.
     static let dimmed = 0.55
 
     @EnvironmentObject var model: AppModel
+    @ObservedObject var quotes: WatchQuotes
     let code: String
 
     var body: some View {
         let info = model.stocks[code]
         let name = info?.nameKr ?? code
-        let krx = model.krxPrices[code]
+        let krx = quotes.prices[code]
         let prev = krx?.prevPrice ?? info?.prevPrice ?? 0
 
         // 시세를 아직 못 받았으면 마스터 기준가(전일 종가)를 보여 준다.
@@ -108,11 +118,11 @@ private struct WatchRow: View {
         // 종가는 분봉에서 오므로 분봉을 받기 전에는 한 줄로 보여 준다.
         // 프리장·애프터에 거래되지 않는 종목은 애프터에도 종가와 같은 값이라 한 줄로 둔다.
         let offHours = model.tradesOffHours(code)
-        let close = MarketClock.isAfterSession() && krx != nil && offHours ? model.regularClose(code) : nil
+        let close = MarketClock.isAfterSession() && krx != nil && offHours ? quotes.regularClose(code) : nil
         let closeChange = close.map { changeFromPrev(close: $0, prev: prev) }
 
         HStack {
-            Sparkline(bars: model.charts[code] ?? [], prevClose: krx?.prevPrice ?? info?.prevPrice ?? 0)
+            Sparkline(bars: quotes.charts[code] ?? [], prevClose: krx?.prevPrice ?? info?.prevPrice ?? 0)
                 .frame(width: Self.chartWidth, height: 30)
 
             HStack(spacing: 4) {
