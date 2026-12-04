@@ -174,6 +174,7 @@ private struct WatchRow: View {
         .padding(.vertical, 6)
         .contextMenu {
             Button("주문") { model.goToOrder(code: code, name: name) }
+            Button("차트") { model.goToChart(code: code, name: name) }
             Button("관심종목에서 제거", role: .destructive) { model.toggleWatch(code) }
         }
     }

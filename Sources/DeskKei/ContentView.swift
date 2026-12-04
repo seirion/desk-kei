@@ -16,6 +16,7 @@ struct ContentView: View {
                     page(.assets) { AssetsView() }
                     page(.watchlist, marketOnly: true) { WatchlistView() }
                     page(.order, marketOnly: true) { OrderView() }
+                    page(.chart, marketOnly: true) { ChartTabView() }
                     page(.futures, marketOnly: true) { FuturesRootView() }
                 }
             }
@@ -29,7 +30,7 @@ struct ContentView: View {
                     }
                 }
                 .pickerStyle(.segmented)
-                .frame(width: 400)
+                .frame(width: 480)
             }
             ToolbarItemGroup(placement: .primaryAction) {
                 Text(model.wsConnected ? "● 실시간" : "○ 대기")

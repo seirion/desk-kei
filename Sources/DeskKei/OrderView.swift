@@ -2,7 +2,7 @@ import DeskKeiCore
 import SwiftUI
 
 private enum OrderSubTab: String, CaseIterable, Identifiable {
-    case order = "주문", history = "주문내역", chart = "차트"
+    case order = "주문", history = "주문내역"
     var id: String { rawValue }
 }
 
@@ -33,7 +33,6 @@ struct OrderView: View {
     @State private var confirmMessage: String?
     @State private var modifyTarget: DailyOrderItem?
     @State private var started = false
-    @State private var chartVisited = false
 
     private let prefsStore = JSONStore("order.json")
 
@@ -58,20 +57,9 @@ struct OrderView: View {
                         subTab = .order
                     }
                 }
-                // 차트는 처음 열 때 만들고, 이후에는 숨겨 두어 상태를 유지한다.
-                if chartVisited {
-                    ChartView(live: model.live, client: { model.marketClient }, code: code, name: name, currentPrice: currentPrice, recent: prefs.recent, onRemoveRecent: removeRecent) { code, name in
-                        Task { await select(code: code, name: name) }
-                    }
-                        .opacity(subTab == .chart ? 1 : 0)
-                        .allowsHitTesting(subTab == .chart)
-                }
             }
         }
         .onAppear(perform: startIfNeeded)
-        .onChange(of: subTab) { tab in
-            if tab == .chart { chartVisited = true }
-        }
         .onChange(of: model.orderRequestToken) { _ in
             Task { await select(code: model.orderCode, name: model.orderRequestName) }
         }

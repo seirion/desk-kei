@@ -1,7 +1,7 @@
 import DeskKeiCore
 import SwiftUI
 
-/// 주문 화면의 차트 탭: 상단에 종목·실시간 가격·OHLCV, 아래에 캔들 차트.
+/// 차트 화면: 상단에 종목·실시간 가격·OHLCV, 아래에 캔들 차트.
 struct ChartView: View {
     @StateObject private var chart = ChartController()
 
@@ -51,7 +51,7 @@ struct ChartView: View {
             chart.show(code: code)
         }
         .onChange(of: code) { chart.show(code: $0) }
-        .onReceive(live.$liveTrade.compactMap { $0 }) { chart.tick($0) }
+        .onReceive(live.$chartTrade.compactMap { $0 }) { chart.tick($0) }
     }
 
     // MARK: 상단 정보
@@ -119,7 +119,7 @@ private struct PriceLabel: View {
     let currentPrice: KisPrice?
 
     var body: some View {
-        let trade = live.liveTrade?.code == code ? live.liveTrade : nil
+        let trade = live.chartTrade?.code == code ? live.chartTrade : nil
         if let price = trade?.price ?? currentPrice?.price {
             let change = trade?.change ?? currentPrice?.change ?? 0
             let sign = trade?.sign ?? currentPrice?.sign ?? "3"
