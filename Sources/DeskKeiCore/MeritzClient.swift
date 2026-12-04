@@ -1,10 +1,58 @@
 import Foundation
 
+/// 앱키(계좌)별로 1초 안에 보낸 요청 수를 세어 한도를 넘기지 않게 기다리는 장치.
+/// 클라이언트는 호출할 때마다 새로 만들어지므로 한도는 클라이언트가 아니라 앱키 단위로 함께 센다.
+actor RequestRateLimiter {
+    static let shared = RequestRateLimiter()
+    private var sent: [String: [UInt64]] = [:]
+
+    private static func now() -> UInt64 { DispatchTime.now().uptimeNanoseconds }
+
+    /// 지난 1초 동안 `perSecond` 건 미만이 될 때까지 기다린 뒤 한 건을 센다.
+    func wait(key: String, perSecond: Int) async {
+        let window: UInt64 = 1_000_000_000
+        while true {
+            let t = Self.now()
+            var stamps = (sent[key] ?? []).filter { t - $0 < window }
+            if stamps.count < perSecond {
+                stamps.append(t)
+                sent[key] = stamps
+                return
+            }
+            sent[key] = stamps
+            // 가장 오래된 요청이 1초 창 밖으로 나갈 때까지
+            let delay = window - (t - stamps[0]) + 1_000_000
+            try? await Task.sleep(nanoseconds: delay)
+        }
+    }
+}
+
+/// 토큰이 없을 때 여러 호출이 동시에 들어와도 앱키마다 토큰 요청을 한 번만 보내게 한다.
+/// 토큰 요청도 호출 한도에 들어가므로 호출 수만큼 요청하면 한도를 낭비하고 서버가 거절할 수 있다.
+actor TokenRequestGate {
+    static let shared = TokenRequestGate()
+    private var inFlight: [String: Task<String, Error>] = [:]
+
+    func token(key: String, fetch: @escaping () async throws -> String) async throws -> String {
+        if let task = inFlight[key] { return try await task.value }
+        let task = Task { try await fetch() }
+        inFlight[key] = task
+        defer { inFlight[key] = nil }
+        return try await task.value
+    }
+}
+
 /// 메리츠증권 Open API 클라이언트 (https://openapi.imeritz.com:9443).
 /// 앱키에 계좌가 묶여 있어 요청에 계좌번호·비밀번호를 넣지 않는다(넣으면 오히려 실패한다).
 /// 인증과 잔고, 주식 주문·정정·취소·주문내역·주문가능 조회를 지원한다.
+///
+/// 호출 한도(공지): REST 는 계좌(앱키) 하나당 초당 10건이며 모든 API 를 합산한다. 넘기면 EGW00200 으로 거절된다.
+/// 실시간(WebSocket)은 HTS ID 하나당 2세션이고 세션당 구독은 체결가·호가를 합쳐 20건이다. 이 앱은 메리츠 실시간을 쓰지 않는다.
 public final class MeritzClient: TradingBroker {
     public static let baseURL = URL(string: "https://openapi.imeritz.com:9443")!
+    /// REST 초당 호출 한도 (앱키당)
+    public static let maxRequestsPerSecond = 10
+    private let limiterKey: String
     /// 서버 거래소 구분(주문·정정·취소): 01 KRX, 02 NXT, 03 SOR(메리츠가 고름)
     static let routedExchange = "03"
     static let maxPages = 10
@@ -26,6 +74,7 @@ public final class MeritzClient: TradingBroker {
         self.account = account
         self.session = session
         self.tokens = BrokerTokenCache(store: tokenStore, key: "meritz:" + String(account.appKey.prefix(12)))
+        self.limiterKey = account.appKey
         self.retryDelay = retryDelayNanos
     }
 
@@ -36,6 +85,14 @@ public final class MeritzClient: TradingBroker {
     func accessToken() async throws -> String {
         guard account.hasCredentials else { throw KisError.notConfigured }
         if let t = tokens.load() { return t }
+        return try await TokenRequestGate.shared.token(key: limiterKey) { [self] in
+            if let t = tokens.load() { return t }
+            return try await requestToken()
+        }
+    }
+
+    private func requestToken() async throws -> String {
+        await RequestRateLimiter.shared.wait(key: limiterKey, perSecond: Self.maxRequestsPerSecond)
         let (json, http) = try await BrokerHTTP.request(session: session, method: "POST", url: Self.baseURL.appendingPathComponent("oauth2/token"),
                                                        headers: [:], form: [
             "grant_type": "client_credentials",
@@ -94,6 +151,8 @@ public final class MeritzClient: TradingBroker {
         var rateRetries = 0
         while true {
             let token = try await accessToken()
+            // 한도를 넘기기 전에 기다린다. 그래도 서버가 한도 초과로 답하면 아래에서 다시 시도한다.
+            await RequestRateLimiter.shared.wait(key: limiterKey, perSecond: Self.maxRequestsPerSecond)
             let (json, http) = try await BrokerHTTP.request(
                 session: session, method: method, url: Self.baseURL.appendingPathComponent(path), query: query,
                 headers: ["authorization": "Bearer \(token)", "mac_address": Self.macAddress()], json: body)

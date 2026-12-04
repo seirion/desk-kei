@@ -56,6 +56,24 @@ import CommonCrypto
     }
 }
 
+@Suite struct RateLimiterTests {
+    @Test func waitsWhenTheSecondIsFull() async {
+        let limiter = RequestRateLimiter()
+        let start = DispatchTime.now().uptimeNanoseconds
+        for _ in 0..<6 { await limiter.wait(key: "k", perSecond: 3) }
+        let elapsed = Double(DispatchTime.now().uptimeNanoseconds - start) / 1e9
+        #expect(elapsed >= 0.95)
+    }
+
+    @Test func separateKeysDoNotWaitForEachOther() async {
+        let limiter = RequestRateLimiter()
+        let start = DispatchTime.now().uptimeNanoseconds
+        for i in 0..<6 { await limiter.wait(key: "k\(i % 2)", perSecond: 3) }
+        let elapsed = Double(DispatchTime.now().uptimeNanoseconds - start) / 1e9
+        #expect(elapsed < 0.5)
+    }
+}
+
 @Suite struct MeritzTests {
     private func holding(_ iscd: String, qty: Int, byng: Int, vltn: Int, pnl: Int, cls: String = "1") -> [String: Any] {
         ["iscd": iscd, "isnm": "삼성전자", "pros_trgt_cls_code": cls, "rmnd_qty": qty, "psnt_prc": "72000.000000",
