@@ -427,8 +427,8 @@ struct OrderView: View {
             guard let price = priceNum, price > 0 else { errorMessage = "단가를 입력해주세요."; return }
             message = "[\(name)] \(sideText) \(fmt(price))원 × \(fmt(qty))주 = \(fmt(price * qty))원\n주문하시겠습니까?"
         }
-        // 정정은 설정과 무관하게 항상 확인한다. KIS 가 아닌 증권사는 아직 실제 주문으로 확인하지 못해 항상 확인한다.
-        if model.confirmOrders || modifyTarget != nil || model.account.broker != .kis {
+        // 정정은 설정과 무관하게 항상 확인한다. 신규 주문은 증권사와 관계없이 같은 설정을 따른다.
+        if model.confirmOrders || modifyTarget != nil {
             confirmMessage = message
         } else {
             Task { await submit() }
