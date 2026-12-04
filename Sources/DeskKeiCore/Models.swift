@@ -2,7 +2,7 @@ import Foundation
 
 /// 지원하는 증권사
 public enum Broker: String, Codable, CaseIterable, Identifiable, Hashable {
-    case kis, kiwoom, kb
+    case kis, kiwoom, kb, meritz
 
     public var id: String { rawValue }
 
@@ -11,13 +11,14 @@ public enum Broker: String, Codable, CaseIterable, Identifiable, Hashable {
         case .kis: return "한국투자증권"
         case .kiwoom: return "키움증권"
         case .kb: return "KB증권"
+        case .meritz: return "메리츠증권"
         }
     }
 
     /// 계정 입력 화면의 App Secret 칸 이름
     public var secretLabel: String { self == .kiwoom ? "Secret Key" : "App Secret" }
 
-    /// 계좌번호가 꼭 있어야 하는지. KIS 는 조회만 할 때 없어도 되고, KB 는 앱키에 계좌가 묶여 있어 번호를 쓰지 않는다.
+    /// 계좌번호가 꼭 있어야 하는지. KIS 는 조회만 할 때 없어도 되고, KB·메리츠는 앱키에 계좌가 묶여 있어 번호를 쓰지 않는다.
     public var requiresAccountNo: Bool { self == .kiwoom }
 
     /// 계좌 비밀번호가 필요한 증권사 (키움 잔고 조회 요청에 들어간다)
@@ -27,13 +28,13 @@ public enum Broker: String, Codable, CaseIterable, Identifiable, Hashable {
     public var usesUserId: Bool { self == .kis }
 
     /// 주식 주문·정정·취소·주문내역을 지원하는지. 키움은 지금은 자산 조회만 된다.
-    public var supportsTrading: Bool { self == .kis || self == .kb }
+    public var supportsTrading: Bool { self == .kis || self == .kb || self == .meritz }
 
     /// 선물옵션 시세·주문을 지원하는지 (시세는 KIS 계정 키로 받고 주문은 KIS 계정만 낸다)
     public var supportsFutures: Bool { self == .kis }
 
     /// 미체결 주문 정정에서 수량도 바꿀 수 있는지. 아니면 남은 수량 전부를 가격만 바꿔 정정한다.
-    public var supportsQuantityChange: Bool { self == .kis }
+    public var supportsQuantityChange: Bool { self == .kis || self == .meritz }
 
     /// 계정 입력 화면에 보여 줄 안내: 입력값이 전송되는 곳
     public var apiHostNote: String { "\(displayName) API" }

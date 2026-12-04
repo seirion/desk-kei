@@ -32,9 +32,9 @@ import CommonCrypto
 
 @Suite struct BrokerCapabilityTests {
     @Test func tradingSupportFollowsTheBroker() {
-        #expect(Broker.kis.supportsTrading && Broker.kb.supportsTrading && !Broker.kiwoom.supportsTrading)
-        #expect(Broker.kis.supportsFutures && !Broker.kb.supportsFutures)
-        #expect(Broker.kis.supportsQuantityChange && !Broker.kb.supportsQuantityChange)
+        #expect(Broker.kis.supportsTrading && Broker.kb.supportsTrading && Broker.meritz.supportsTrading && !Broker.kiwoom.supportsTrading)
+        #expect(Broker.kis.supportsFutures && !Broker.kb.supportsFutures && !Broker.meritz.supportsFutures)
+        #expect(Broker.kis.supportsQuantityChange && Broker.meritz.supportsQuantityChange && !Broker.kb.supportsQuantityChange)
     }
 
     @Test func kbOrderHistoryMapping() {
@@ -53,6 +53,53 @@ import CommonCrypto
         #expect(all[1].side == .sell && all[1].status == "체결" && all[1].exchange == "KRX" && all[1].execAmount == 1_100_000)
         #expect(KbClient.makeOrders(rows, filter: .pending).map(\.orderNo) == ["0000100"])
         #expect(KbClient.makeOrders(rows, filter: .executed).map(\.orderNo) == ["0000100", "0000101"])
+    }
+}
+
+@Suite struct MeritzTests {
+    private func holding(_ iscd: String, qty: Int, byng: Int, vltn: Int, pnl: Int, cls: String = "1") -> [String: Any] {
+        ["iscd": iscd, "isnm": "삼성전자", "pros_trgt_cls_code": cls, "rmnd_qty": qty, "psnt_prc": "72000.000000",
+         "prdy_last_prc": "71000.00000000", "byng_amt": byng, "vltn_amt": vltn, "vltn_prls_amt": pnl]
+    }
+
+    @Test func balanceKeepsDomesticAndMergesSameStock() {
+        let valuation: [String: Any] = ["d2_aft_tfam": 3_000_000, "mksc_vltn_amt": 12_000_000, "byng_amt": 10_000_000,
+                                        "vltn_amt": 15_000_000, "aset_vltn_amt": 16_000_000]
+        let r = MeritzClient.makeBalance(valuation: valuation, holdings: [
+            holding("A005930", qty: 10, byng: 700_000, vltn: 720_000, pnl: 20_000),
+            holding("A005930", qty: 5, byng: 340_000, vltn: 360_000, pnl: 20_000),
+            holding("AAPL.O", qty: 3, byng: 1, vltn: 1, pnl: 0, cls: "J"),
+            holding("A000660", qty: 0, byng: 0, vltn: 0, pnl: 0),
+        ])
+        #expect(r.assets.map(\.code) == ["005930"])
+        #expect(r.assets[0].holdingQty == 15 && r.assets[0].purchaseAmount == 1_040_000)
+        #expect(r.assets[0].priceChange == 1_000 && r.assets[0].profitLossAmount == 40_000)
+        #expect(r.summary.totalEvaluationAmount == 16_000_000 && r.summary.depositAmount == 3_000_000)
+        #expect(r.summary.profitLossTotal == 2_000_000)
+    }
+
+    @Test func warningMeansTheOrderWasNotAccepted() throws {
+        let ok = try MeritzClient.acceptedOrder(["data": ["oder_no": 777, "warn_cls_code": "0", "warn_msg": ""]])
+        #expect(ok.orderNo == "777")
+        #expect(throws: KisError.self) {
+            try MeritzClient.acceptedOrder(["data": ["oder_no": 0, "warn_cls_code": "1", "warn_msg": "투자경고 종목입니다."]])
+        }
+    }
+
+    @Test func orderHistoryMapping() {
+        let rows: [[String: Any]] = [
+            ["oder_no": 101, "iscd": "A005930", "kor_issu_abwr_name": "삼성전자", "deal_cls_code": "2", "odqt": 10,
+             "oder_unpr": 70000, "total_cntg_qty": 4, "cntg_unpr": 69900, "ncnt_qty": 6, "oder_pros_sta_time": "09150000000000",
+             "oder_pros_stat_cls_code": "1", "rctf_cncl_cls_code": "1", "oder_cls_code": "01"],
+            ["oder_no": 103, "iscd": "A035720", "kor_issu_abwr_name": "카카오", "deal_cls_code": "2", "odqt": 3,
+             "oder_unpr": 50000, "total_cntg_qty": 0, "ncnt_qty": 0, "oder_pros_sta_time": "10000000000000",
+             "oder_pros_stat_cls_code": "1", "rctf_cncl_cls_code": "1", "cncl_qty": 3, "oder_cls_code": "01"],
+            ["oder_no": 104, "iscd": "A035720", "deal_cls_code": "2", "odqt": 3, "rctf_cncl_cls_code": "3", "cncl_qty": 3],
+        ]
+        let items = MeritzClient.makeOrders(rows)
+        #expect(items.map(\.orderNo) == ["101", "103"])
+        #expect(items[0].status == "일부체결" && items[0].remainQty == 6 && items[0].orderTime == "091500")
+        #expect(items[1].status == "취소" && items[1].canceled)
     }
 }
 

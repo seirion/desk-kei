@@ -49,6 +49,7 @@ public enum BrokerClients {
         case .kis: return KisClient(account: account, session: session, tokenStore: tokenStore)
         case .kiwoom: return KiwoomClient(account: account, session: session, tokenStore: tokenStore)
         case .kb: return KbClient(account: account, session: session, tokenStore: tokenStore)
+        case .meritz: return MeritzClient(account: account, session: session, tokenStore: tokenStore)
         }
     }
 }
@@ -98,6 +99,32 @@ struct BrokerTokenCache {
 }
 
 enum BrokerHTTP {
+    /// GET 은 쿼리, POST 는 JSON(`json`) 또는 폼(`form`) 본문으로 보내고 (JSON 객체, 응답) 을 돌려준다.
+    static func request(session: URLSession, method: String, url: URL, query: [String: String] = [:],
+                        headers: [String: String], json: Any? = nil, form: [String: String]? = nil) async throws -> (json: [String: Any], http: HTTPURLResponse) {
+        var comps = URLComponents(url: url, resolvingAgainstBaseURL: false)!
+        if !query.isEmpty { comps.queryItems = query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) } }
+        var req = URLRequest(url: comps.url!)
+        req.httpMethod = method
+        req.timeoutInterval = 15
+        for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
+        if let json {
+            req.setValue("application/json; charset=utf-8", forHTTPHeaderField: "content-type")
+            req.httpBody = try JSONSerialization.data(withJSONObject: json)
+        } else if let form {
+            req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "content-type")
+            var allowed = CharacterSet.alphanumerics
+            allowed.insert(charactersIn: "-._~")
+            req.httpBody = form.sorted { $0.key < $1.key }
+                .map { "\($0.key)=\($0.value.addingPercentEncoding(withAllowedCharacters: allowed) ?? "")" }
+                .joined(separator: "&").data(using: .utf8)
+        }
+        let (data, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse else { throw KisError("응답을 해석할 수 없습니다.") }
+        let body = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        return (body, http)
+    }
+
     /// JSON 본문을 POST 하고 (JSON 객체, 응답) 을 돌려준다. 해석할 수 없는 본문은 빈 객체로 둔다.
     static func post(session: URLSession, url: URL, headers: [String: String], body: Any) async throws -> (json: [String: Any], http: HTTPURLResponse) {
         var req = URLRequest(url: url)
