@@ -4,13 +4,14 @@ import DeskKeiCore
 import SwiftUI
 
 enum AppTab: String, CaseIterable, Identifiable {
-    case assets, watchlist, order, futures
+    case assets, watchlist, order, chart, futures
     var id: String { rawValue }
     var title: String {
         switch self {
         case .assets: return "총자산"
         case .watchlist: return "관심종목"
         case .order: return "주식주문"
+        case .chart: return "차트"
         case .futures: return "선물/옵션"
         }
     }
@@ -19,6 +20,7 @@ enum AppTab: String, CaseIterable, Identifiable {
         case .assets: return "wonsign.circle"
         case .watchlist: return "star"
         case .order: return "list.clipboard"
+        case .chart: return "chart.xyaxis.line"
         case .futures: return "chart.line.uptrend.xyaxis"
         }
     }
@@ -59,6 +61,8 @@ enum AppearanceMode: String, CaseIterable, Identifiable {
 final class LiveMarket: ObservableObject {
     @Published var orderBook: OrderBook?
     @Published var liveTrade: RealTimeTrade?
+    /// 차트 화면의 실시간 체결. 주문 화면의 liveTrade 와 따로 둔다.
+    @Published var chartTrade: RealTimeTrade?
     /// 선물/옵션 화면의 실시간 호가 (최대 10호가)
     @Published var futuresBook: OrderBook?
     /// 선물/옵션 즐겨찾기의 실시간 체결가 (단축코드별 마지막 체결)
@@ -179,6 +183,11 @@ final class AppModel: ObservableObject {
     @Published private(set) var orderCode: String
     /// 현재 구독에서 실시간 호가를 한 번이라도 받았는지
     private var orderBookIsLive = false
+    /// 차트 화면에서 보고 있는 종목 (주문 화면의 종목과 별개)
+    @Published private(set) var chartCode: String
+    /// 외부(관심종목 메뉴 등)에서 차트 화면의 종목을 바꿀 때마다 증가
+    @Published private(set) var chartRequestToken = 0
+    @Published private(set) var chartRequestName = ""
     /// 외부(주문 버튼)에서 주문 화면의 종목을 바꿀 때마다 증가
     @Published private(set) var orderRequestToken = 0
     @Published private(set) var orderRequestName = ""
@@ -192,6 +201,7 @@ final class AppModel: ObservableObject {
     private let watchStore = JSONStore("watchlist.json")
     private let stateStore = JSONStore("state.json")
     private let prefsStore = JSONStore("order.json")
+    private let chartPrefsStore = JSONStore("chart_stocks.json")
     private let futuresFavoritesStore = JSONStore("futures_favorites.json")
 
     private var socket: KisWebSocket?
@@ -225,6 +235,9 @@ final class AppModel: ObservableObject {
         confirmOrders = state.confirmOrders
 
         orderCode = (prefsStore.load(OrderPrefsFile.self) ?? OrderPrefsFile()).last.code
+        // 차트 종목 기록은 주문과 따로 둔다. 처음에는 주문 기록을 한 번 복사해 시작한다.
+        let chartPrefs = chartPrefsStore.load(ChartStockPrefsFile.self) ?? prefsStore.load(OrderPrefsFile.self) ?? ChartStockPrefsFile()
+        chartCode = chartPrefs.last.code
         futuresFavorites = futuresFavoritesStore.load(FuturesFavoritesFile.self) ?? FuturesFavoritesFile()
     }
 
@@ -577,6 +590,23 @@ final class AppModel: ObservableObject {
         if !orderBookIsLive, book.code == orderCode { live.orderBook = book }
     }
 
+    // MARK: - 차트 화면 연동
+
+    func goToChart(code: String, name: String) {
+        chartCode = code
+        chartRequestName = name
+        chartRequestToken += 1
+        tab = .chart
+    }
+
+    /// 차트 화면에서 종목이 바뀌었을 때
+    func chartStockChanged(code: String) {
+        guard code != chartCode else { return }
+        chartCode = code
+        live.chartTrade = nil
+        if tab == .chart { applySubscription() }
+    }
+
     /// 선물/옵션 즐겨찾기에서 종목을 눌렀을 때: 거래 탭으로 옮겨 그 종목을 연다.
     func goToFutures(code: String) {
         futuresRequestCode = code
@@ -708,6 +738,7 @@ final class AppModel: ObservableObject {
         orderBookIsLive = false
         if live.orderBook?.code != orderCode { live.orderBook = nil }
         live.liveTrade = nil
+        live.chartTrade = nil
         live.futuresBook = nil
         switch tab {
         case .watchlist:
@@ -721,6 +752,8 @@ final class AppModel: ObservableObject {
                 socket.subscribeOrderBook([orderCode])
                 loadInitialOrderBook()
             }
+        case .chart:
+            if !chartCode.isEmpty { socket.subscribeTrades([chartCode]) }
         case .futures:
             // 거래 탭의 시세는 REST 로 주기적으로 조회하고, 호가만 실시간(최대 10호가)으로 받는다.
             socket.setFuturesBook(code: futuresCode.isEmpty ? nil : futuresCode, kind: futuresKind)
@@ -745,6 +778,8 @@ final class AppModel: ObservableObject {
         case .trade(let t):
             if tab == .order {
                 if t.code == orderCode { live.liveTrade = t }
+            } else if tab == .chart {
+                if t.code == chartCode { live.chartTrade = t }
             } else {
                 let prev = t.price - (t.sign == "4" || t.sign == "5" ? -t.change : t.change)
                 let price = KisPrice(price: t.price, prevPrice: prev, change: t.change, sign: t.sign, rate: t.rate,

@@ -95,6 +95,9 @@ public struct OrderPrefsFile: Codable {
     }
 }
 
+/// 차트 화면 상태. 주문 화면과 같은 모양이지만 파일(chart_stocks.json)과 기록은 따로 둔다.
+public typealias ChartStockPrefsFile = OrderPrefsFile
+
 /// 선물/옵션 화면 상태 (마지막 종목, 최근 종목). 코드는 선물옵션 단축코드.
 public struct FuturesPrefsFile: Codable {
     public static let recentMax = 20
