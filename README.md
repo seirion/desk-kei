@@ -146,6 +146,48 @@ python3 Scripts/meritz-investor-poll.py --codes 005930,000660 --rankings --inter
 
 값이 바뀔 때만 한 줄씩 보여 주고 `meritz_investor_poll_날짜.csv` 에 남기며, 끝나면(Ctrl-C 포함) 대상별 변경 횟수와 변경 간격을 요약합니다. `--rankings` 는 순위 API 4종과 전일 기간 조회(장중에 바뀌지 않아야 하는 대조군)를 함께 잽니다. 시장은 `--market TV|V|NV`(통합·KRX·NXT)로 고릅니다.
 
+### 메리츠 투자자 매매동향 수집 (수급 검증용)
+
+코스피 시가총액 상위 100종목(ETF·ETN 제외)의 외국인·기관 수급이 쓸 만한 신호인지 몇 달 치를 모아 검증하기 위한 수집기입니다. `Scripts/meritz-investor-collect.py` 가 SQLite(`~/meritz-investor-data/collect.sqlite`, `--db` 로 바꿈)에 쌓습니다. 조회 전용이며 앱키는 환경변수로만 받습니다.
+
+```bash
+export MERITZ_APP_KEY=앱키
+export MERITZ_APP_SECRET=시크릿
+caffeinate -i python3 Scripts/meritz-investor-collect.py run
+```
+
+`run` 은 평일에 다음 일정으로 계속 돌며 Ctrl-C 로 끝냅니다. `caffeinate -i` 는 수집하는 동안 맥이 잠들지 않게 합니다.
+
+| 일정 | 내용 |
+|---|---|
+| 09:00~20:00, 10분 간격 | 종목별 당일 추정 + 외국인·기관·외국계 순매수 상위 (스냅샷) |
+| 08:30, 12:00, 15:35, 16:00, 18:00, 20:30 | 일별 투자자 매매동향. 그날 행이 언제 올라오고 정정되는지 남김 |
+| 16:00 | 시총 상위 100종목 목록 갱신(날짜별로 보관해 과거 시점의 목록을 알 수 있음) |
+
+개별 명령(`universe`, `daily`, `intraday`, `status`)도 따로 실행할 수 있고, `status` 는 쌓인 양과 마지막 수집 시각을 보여 줍니다. 처음 `daily` 를 실행하면 2024-01-02 부터의 이력을 한 번에 받으므로, 100일을 기다리지 않아도 일 단위 검증을 바로 할 수 있습니다.
+
+테이블은 다음과 같습니다.
+
+| 테이블 | 내용 |
+|---|---|
+| `universe` | 날짜별 시총 상위 목록(순위·종목·시가총액) |
+| `daily` | 종목·일자별 외국인·기관·개인 순매수(수량·금액)와 종가·등락률. 값이 바뀌면 새 버전(`fetched_at`)을 쌓고, 첫 수집분은 `backfill=1` |
+| `estimates` | 장중 투자자 추정. 값이 같으면 `last_seen` 만 늦추므로 "바뀐 시각"이 이전 행 `last_seen` 과 새 행 `first_seen` 사이로 남음 |
+| `rankings` | 장중 순위 3종에서 상위 100종목에 든 행(JSON) |
+| `runs` | 실행 이력(호출 수·오류 수) |
+
+일별 API 는 요청한 시작일부터의 **누적값**을 주므로 인접한 두 날의 차이로 하루치를 구해 저장합니다. 시작일을 바꿔 받으면 금액이 ±1 어긋나(실측) 매번 같은 시작일 `--since`(기본 20240101)로 전체를 받습니다. 값을 바꾸지 마세요. 일별 API 는 KRX(`--daily-market J`) 기준이고 장중 스냅샷은 `--market TV` 기본입니다. 삼성전자는 두 시장 값이 같았지만 종목마다 같은지는 확인하지 못했습니다.
+
+```bash
+# 최근 하루치 외국인·기관 동시 순매수 종목
+sqlite3 ~/meritz-investor-data/collect.sqlite "
+  SELECT d.code, u.name, d.frgn_amt, d.orgn_amt FROM daily d
+  JOIN universe u ON u.code=d.code AND u.day=(SELECT MAX(day) FROM universe)
+  WHERE d.date=(SELECT MAX(date) FROM daily) AND d.frgn_amt>0 AND d.orgn_amt>0
+    AND d.fetched_at=(SELECT MAX(fetched_at) FROM daily x WHERE x.code=d.code AND x.date=d.date)
+  ORDER BY d.frgn_amt+d.orgn_amt DESC"
+```
+
 ### 저장되는 정보
 
 모두 `~/Library/Application Support/DeskKei/` 아래 JSON 파일로 저장되며 외부로 보내지 않습니다. 계정 정보와 토큰 파일은 소유자만 읽을 수 있게(`0600`) 만들어집니다.
@@ -181,7 +223,10 @@ swift test
 ├── Scripts/
 │   ├── build-app.sh            # release 빌드 후 DeskKei.app 번들 생성
 │   ├── deploy-app.sh           # 번들을 만들어 /Applications 에 설치
-│   └── make-icon.swift         # 아이콘 원본 PNG(1024x1024)를 그리는 스크립트
+│   ├── make-icon.swift         # 아이콘 원본 PNG(1024x1024)를 그리는 스크립트
+│   ├── meritz_api.py           # 메리츠 Open API 조회용 공용 클라이언트 (토큰·오류·한도 재시도)
+│   ├── meritz-investor-poll.py     # 투자자 매매동향 API 갱신 주기 측정
+│   └── meritz-investor-collect.py  # 코스피 시총 상위 투자자 매매동향 수집(SQLite)
 ├── Sources/
 │   ├── DeskKeiCore/            # UI 와 무관한 로직 (테스트 대상)
 │   │   ├── Models.swift            # 증권사·계정·시세·호가·잔고·주문 모델
