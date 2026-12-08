@@ -148,7 +148,7 @@ python3 Scripts/meritz-investor-poll.py --codes 005930,000660 --rankings --inter
 
 ### 메리츠 투자자 매매동향 수집 (수급 검증용)
 
-코스피 시가총액 상위 100종목(ETF·ETN 제외)의 외국인·기관 수급이 쓸 만한 신호인지 몇 달 치를 모아 검증하기 위한 수집기입니다. `Scripts/meritz-investor-collect.py` 가 SQLite(`~/meritz-investor-data/collect.sqlite`, `--db` 로 바꿈)에 쌓습니다. 조회 전용이며 앱키는 환경변수로만 받습니다.
+코스피 시가총액 상위 100종목(ETF·ETN·우선주 제외)의 외국인·기관 수급이 쓸 만한 신호인지 몇 달 치를 모아 검증하기 위한 수집기입니다. `Scripts/meritz-investor-collect.py` 가 SQLite(`~/meritz-investor-data/collect.sqlite`, `--db` 로 바꿈)에 쌓습니다. 조회 전용이며 앱키는 환경변수로만 받습니다.
 
 ```bash
 export MERITZ_APP_KEY=앱키
