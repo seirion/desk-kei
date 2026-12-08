@@ -21,7 +21,7 @@ enum AppTab: String, CaseIterable, Identifiable {
         case .watchlist: return "star"
         case .order: return "list.clipboard"
         case .chart: return "chart.xyaxis.line"
-        case .futures: return "chart.line.uptrend.xyaxis"
+        case .futures: return "arrow.up.arrow.down"
         }
     }
 }
