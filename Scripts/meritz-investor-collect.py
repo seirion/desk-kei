@@ -8,7 +8,7 @@
     caffeinate -i python3 Scripts/meritz-investor-collect.py run        # 일정표대로 계속 수집
 
 명령
-  universe   코스피 시총 상위 N 종목(기본 100)을 오늘 날짜로 저장. ETF·ETN 은 뺀다.
+  universe   코스피 시총 상위 N 종목(기본 100)을 오늘 날짜로 저장. ETF·ETN·우선주는 뺀다.
   daily      종목별 일별 투자자 매매동향(market_investors). 매번 같은 시작일(--since)부터 전체를 받아
              하루치로 바꾸고, 저장된 값과 다른 것만 새 버전으로 쌓는다. 첫 실행이 곧 이력 백필이다.
   intraday   장중 스냅샷 1회: 종목별 당일 추정(estimates) + 외국인·기관·외국계 순매수 상위.
@@ -37,6 +37,9 @@ RANK_PAGES = 8            # 시총 순위 연속조회 상한
 # 브랜드명으로 시작하는 일반 종목(BNK금융지주 등)은 공백이 없어 걸리지 않는다.
 ETF_NAME = re.compile(r"^(KODEX|TIGER|ACE|RISE|SOL|KIWOOM|HANARO|PLUS|ARIRANG|KOSEF|TIMEFOLIO|WON|1Q|BNK|HK|TREX|FOCUS|KBSTAR|마이티|에셋플러스|파워)\s"
                       r"|(?<![A-Za-z])ET[NF](?![A-Za-z])", re.IGNORECASE)
+
+# 우선주 이름: 삼성전자우, 현대차2우B, 미래에셋증권2우B, OO3우(전환) 등
+PREFERRED_NAME = re.compile(r"\d?우[A-C]?(\(전환\))?$")
 
 # 순위 API: (이름, 경로, 시장 코드 체계, 고정 파라미터)
 RANKINGS = [
@@ -129,8 +132,24 @@ def is_etf(name):
     return bool(ETF_NAME.search(name))
 
 
-def fetch_universe(api, top, keep_etf, extra_exclude, c):
-    """코스피 시총 순위를 연속조회로 받아 ETF 를 뺀 상위 top 개. (포함 목록, 뺀 이름 목록)"""
+def is_preferred(code, name):
+    """우선주: 이름이 우·2우B·3우(전환) 등으로 끝나고 종목코드 끝자리가 0 이 아니다(보통주는 0)."""
+    return bool(PREFERRED_NAME.search(name)) and not code.endswith("0")
+
+
+def exclusion(code, name, args):
+    """종목을 뺀다면 이유(ETF·우선주·지정), 아니면 None."""
+    if code in args.exclude:
+        return "지정"
+    if not args.keep_etf and is_etf(name):
+        return "ETF"
+    if not args.keep_preferred and is_preferred(code, name):
+        return "우선주"
+    return None
+
+
+def fetch_universe(api, args, c):
+    """코스피 시총 순위를 연속조회로 받아 ETF·우선주를 뺀 상위 args.top 개. (포함 목록, {이유: [이름]})"""
     rows, params, seen = [], {"iscd": "KGG01P", "rank_sort_cls_code": "0"}, set()
     for _ in range(RANK_PAGES):
         data, cont, key = api.get_page("/market/v1/rankings/market-cap-weight", params)
@@ -138,32 +157,36 @@ def fetch_universe(api, top, keep_etf, extra_exclude, c):
         new = [r for r in data if r.get("shrn_iscd") not in seen]
         seen.update(r.get("shrn_iscd") for r in new)
         rows += new
-        kept = [r for r in rows if keep_etf or not is_etf(r.get("kor_isnm", ""))]
-        if len(kept) >= top + len(extra_exclude) or cont != "1" or not key or not new:
+        kept = sum(1 for r in rows if not exclusion(r.get("shrn_iscd", ""), r.get("kor_isnm", ""), args))
+        if kept >= args.top or cont != "1" or not key or not new:
             break
         params = {"iscd": "KGG01P", "rank_sort_cls_code": "0", "tr_cont": "1", "tr_cont_key": key}
         time.sleep(CALL_SPACING)
-    included, dropped = [], []
+    included, dropped = [], {}
     for r in rows:
-        code, name = r.get("shrn_iscd", ""), r.get("kor_isnm", "")
-        if code in extra_exclude or (not keep_etf and is_etf(name)):
-            dropped.append(name)
+        if len(included) >= args.top:
+            break  # 순위가 컷 아래인 종목은 제외 목록에도 올리지 않는다.
+        why = exclusion(r.get("shrn_iscd", ""), r.get("kor_isnm", ""), args)
+        if why:
+            dropped.setdefault(why, []).append(r.get("kor_isnm", ""))
         else:
             included.append(r)
-    return included[:top], dropped
+    return included, dropped
 
 
 def cmd_universe(api, con, args):
     c = Counter()
-    included, dropped = fetch_universe(api, args.top, args.keep_etf, args.exclude, c)
+    included, dropped = fetch_universe(api, args, c)
     if len(included) < args.top:
         say(f"경고: 순위에서 {len(included)}개만 받았습니다(목표 {args.top}).")
     day = now_kst().strftime("%Y-%m-%d")
     con.execute("DELETE FROM universe WHERE day=?", (day,))
     con.executemany("INSERT INTO universe VALUES (?,?,?,?,?)",
                     [(day, i + 1, r["shrn_iscd"], r["kor_isnm"], to_int(r.get("avls"))) for i, r in enumerate(included)])
-    record_run(con, "universe", c, f"{len(included)}개, 제외 {len(dropped)}개")
-    say(f"종목 {len(included)}개 저장({day}). 제외: {', '.join(dropped) if dropped else '없음'}")
+    record_run(con, "universe", c, f"{len(included)}개, 제외 {sum(len(v) for v in dropped.values())}개")
+    say(f"종목 {len(included)}개 저장({day}).")
+    for why, names in dropped.items():
+        say(f"  제외 {why} {len(names)}개: {', '.join(names)}")
     return [r["shrn_iscd"] for r in included]
 
 
@@ -359,6 +382,7 @@ def main():
     p.add_argument("--db", default=DEFAULT_DB, help=f"SQLite 경로. 기본 {DEFAULT_DB}")
     p.add_argument("--top", type=int, default=100, help="시총 상위 종목 수 (기본 100)")
     p.add_argument("--keep-etf", action="store_true", help="ETF·ETN 도 포함한다")
+    p.add_argument("--keep-preferred", action="store_true", help="우선주도 포함한다")
     p.add_argument("--exclude", default="", help="뺄 종목코드 쉼표 목록")
     p.add_argument("--market", default="TV", choices=["TV", "V", "NV"], help="장중 스냅샷 시장. TV 통합, V KRX, NV NXT")
     p.add_argument("--daily-market", default="J", choices=["J", "NJ", "TJ"], help="일별 API 시장. J KRX, NJ NXT, TJ 통합")
