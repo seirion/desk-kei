@@ -464,7 +464,7 @@ final class AppModel: ObservableObject {
 
     func groupName(_ i: Int) -> String {
         let n = watchlist.names[i]
-        return n.isEmpty ? "그룹 \(i)" : n
+        return n.isEmpty ? WatchlistFile.defaultNames[i] : n
     }
 
     func renameGroup(_ i: Int, to name: String) {

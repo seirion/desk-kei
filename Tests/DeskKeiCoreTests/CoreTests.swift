@@ -221,9 +221,21 @@ import CommonCrypto
         w.groups = [["005930"]]
         w.names = []
         w.normalize()
-        #expect(w.groups.count == 10)
-        #expect(w.names.count == 10)
+        #expect(w.groups.count == 2)
+        #expect(w.names.count == 2)
         #expect(w.groups[0] == ["005930"])
+    }
+
+    @Test func watchlistKeepsStocksFromRemovedGroups() {
+        var w = WatchlistFile()
+        w.groups = [["005930", "000660"], ["379800"], ["000660", "035420"], [], ["005490"]]
+        w.names = ["a", "b", "c", "", ""]
+        w.normalize()
+        #expect(w.groups.count == 2)
+        #expect(w.names == ["a", "b"])
+        #expect(w.groups[0] == ["005930", "000660", "035420", "005490"])  // 넘친 그룹의 종목은 중복 없이 첫 그룹 뒤로
+        #expect(w.groups[1] == ["379800"])
+        #expect(WatchlistFile.defaultNames == ["한국", "미국"])
     }
 
     @Test func recentStocksAreDeduplicatedAndCapped() {

@@ -51,18 +51,23 @@ public struct AccountsFile: Codable {
     }
 }
 
-/// 관심종목 10개 그룹 + 그룹 이름
+/// 관심종목 2개 그룹(한국·미국) + 그룹 이름
 public struct WatchlistFile: Codable, Equatable {
-    public static let groupCount = 10
+    /// 이름을 바꾸지 않았을 때 쓰는 그룹 이름. 그룹 수는 이 목록의 길이다.
+    public static let defaultNames = ["한국", "미국"]
+    public static let groupCount = defaultNames.count
     public var groups: [[String]] = Array(repeating: [], count: WatchlistFile.groupCount)
     public var names: [String] = Array(repeating: "", count: WatchlistFile.groupCount)
     public init() {}
 
-    /// 저장된 값이 열 개 미만이어도 항상 10개 그룹을 보장한다.
+    /// 저장된 값이 모자라면 채우고, 넘치면(예전 10개 그룹) 넘친 그룹의 종목을 첫 그룹 뒤에 합쳐 종목이 사라지지 않게 한다.
     public mutating func normalize() {
         while groups.count < Self.groupCount { groups.append([]) }
         while names.count < Self.groupCount { names.append("") }
-        if groups.count > Self.groupCount { groups = Array(groups.prefix(Self.groupCount)) }
+        if groups.count > Self.groupCount {
+            for code in groups[Self.groupCount...].joined() where !groups[0].contains(code) { groups[0].append(code) }
+            groups = Array(groups.prefix(Self.groupCount))
+        }
         if names.count > Self.groupCount { names = Array(names.prefix(Self.groupCount)) }
     }
 }

@@ -228,7 +228,7 @@ private struct RenameGroupSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("그룹 이름 변경").font(.headline)
-            TextField("그룹 \(index)", text: $name)
+            TextField(WatchlistFile.defaultNames[index], text: $name)
                 .textFieldStyle(.roundedBorder)
                 .onSubmit(save)
             HStack {
