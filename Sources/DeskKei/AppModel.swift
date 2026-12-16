@@ -80,6 +80,9 @@ struct FuturesTick {
 final class WatchQuotes: ObservableObject {
     private(set) var prices: [String: KisPrice] = [:]
     private(set) var charts: [String: [MinuteBar]] = [:]
+    /// 미국 종목 시세·1일 차트. 키는 `UsSymbol.code`(예: OQ:AAPL).
+    private(set) var usPrices: [String: UsQuote] = [:]
+    private(set) var usCharts: [String: [UsBar]] = [:]
     private var notifyPending = false
 
     func setPrice(_ code: String, _ price: KisPrice) {
@@ -87,13 +90,25 @@ final class WatchQuotes: ObservableObject {
         scheduleNotify()
     }
 
+    func setUsPrice(_ code: String, _ quote: UsQuote) {
+        usPrices[code] = quote
+        scheduleNotify()
+    }
+
+    func setUsChart(_ code: String, _ bars: [UsBar]) {
+        usCharts[code] = bars
+        scheduleNotify()
+    }
+
     func resetPrices() {
         prices = [:]
+        usPrices = [:]
         scheduleNotify()
     }
 
     func resetCharts() {
         charts = [:]
+        usCharts = [:]
         scheduleNotify()
     }
 
@@ -162,6 +177,11 @@ final class AppModel: ObservableObject {
     @Published private(set) var futuresRequestCode: String?
     @Published private(set) var futuresRequestToken = 0
     @Published private(set) var watchlist: WatchlistFile
+    /// 미국 종목 마스터(검색용). 받지 못했으면 비어 있다.
+    @Published private(set) var usStocks: [UsStockInfo] = []
+    private(set) var usIndex: [String: UsStockInfo] = [:]
+    /// 마지막 미국 시세 조회가 실패했으면 그 이유. 성공하면 nil.
+    @Published private(set) var usQuoteError: String?
     @Published var activeGroup: Int { didSet { groupChanged(from: oldValue) } }
     @Published var confirmOrders: Bool { didSet { saveState() } }
     @Published var appearance: AppearanceMode {
@@ -207,6 +227,10 @@ final class AppModel: ObservableObject {
     private var socket: KisWebSocket?
     private var priceTask: Task<Void, Never>?
     private var chartTask: Task<Void, Never>?
+    private var usChartTask: Task<Void, Never>?
+    private var usRefreshTask: Task<Void, Never>?
+    private var usRefreshedAt: Date?
+    private var usTimer: Timer?
     private var chartFetchedAt: [String: Date] = [:]
     private var chartDay = ""
     private var lastNxtState = MarketClock.isNxtHour()
@@ -215,6 +239,8 @@ final class AppModel: ObservableObject {
     /// 관심종목 현재가를 REST 로 마지막으로 받은 시각. 앱이 다시 앞으로 나올 때 오래됐는지 보는 데 쓴다.
     private var priceLoadedAt: Date?
     private static let priceStaleSeconds: TimeInterval = 60
+    /// 미국 종목은 실시간 연결 없이 이 간격으로 시세를 다시 받는다. 장이 닫혀 있으면 1분에 한 번이다.
+    private static let usRefreshSeconds: TimeInterval = 15
     private var clockTimer: Timer?
     private var observers: [NSObjectProtocol] = []
 
@@ -251,12 +277,16 @@ final class AppModel: ObservableObject {
     func start() {
         NSApplication.shared.appearance = appearance.nsAppearance
         Task { await loadStocks() }
+        Task { await loadUsStocks() }
         Task { await loadNxtCodes() }
         Task { await loadFutures() }
         if account.hasCredentials { Task { await startSession() } } else if accounts.isEmpty { openSettings(.accounts) }
 
         clockTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.checkMarketSession() }
+        }
+        usTimer = Timer.scheduledTimer(withTimeInterval: Self.usRefreshSeconds, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.refreshUsQuotes() }
         }
         let wake = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
@@ -278,6 +308,17 @@ final class AppModel: ObservableObject {
         do { stocks = try await StockMaster.load() }
         catch { errorMessage = "종목 정보를 불러오지 못했습니다: \(error.localizedDescription)" }
         masterUpdatedAt = StockMaster.cachedAt()
+    }
+
+    /// 미국 종목 마스터. 못 받아도 검색만 안 될 뿐이라 오류를 띄우지 않는다.
+    private func loadUsStocks() async {
+        guard let list = try? await UsMaster.load() else { return }
+        setUsStocks(list)
+    }
+
+    private func setUsStocks(_ list: [UsStockInfo]) {
+        usStocks = list
+        usIndex = Dictionary(list.map { ($0.us.code, $0) }) { a, _ in a }
     }
 
     /// 목록을 못 받아도 표시만 빠질 뿐이라 오류를 띄우지 않는다.
@@ -317,6 +358,11 @@ final class AppModel: ObservableObject {
             masterUpdatedAt = StockMaster.cachedAt()
         } catch {
             failures.append("종목: \(error.localizedDescription)")
+        }
+        do {
+            setUsStocks(try await UsMaster.load(force: true))
+        } catch {
+            failures.append("미국 종목: \(error.localizedDescription)")
         }
         do {
             futures = FuturesCatalog(instruments: try await FuturesMaster.load(force: true))
@@ -370,6 +416,14 @@ final class AppModel: ObservableObject {
         if account.broker == .kis, account.hasCredentials { return account }
         return kisAccounts.first { $0.name == marketAccountName } ?? kisAccounts.first
     }
+
+    /// 미국 종목 시세에 쓰는 메리츠 계정. 사용 중인 계정이 메리츠면 그 계정이고, 아니면 첫 메리츠 계정이다.
+    var usAccount: BrokerAccount? {
+        if account.broker == .meritz, account.hasCredentials { return account }
+        return accounts.first { $0.broker == .meritz && $0.hasCredentials }
+    }
+
+    var usClient: MeritzClient? { usAccount.map { MeritzClient(account: $0) } }
 
     /// 시세 조회용 KIS 클라이언트
     var marketClient: KisClient? { marketAccount.map { KisClient(account: $0) } }
@@ -462,6 +516,21 @@ final class AppModel: ObservableObject {
         return watchlist.groups[activeGroup].filter { !$0.isEmpty && seen.insert($0).inserted }
     }
 
+    /// 현재 그룹의 국내 종목 코드
+    var domesticCodes: [String] { currentCodes.filter { UsSymbol(code: $0) == nil } }
+
+    /// 현재 그룹의 미국 종목
+    var currentUsSymbols: [UsSymbol] { currentCodes.compactMap { UsSymbol(code: $0) } }
+
+    /// 관심종목 화면·편집 시트에 보여 줄 종목명. 미국 종목은 한글명(없으면 영문명, 심볼).
+    func watchName(_ code: String) -> String {
+        if let us = UsSymbol(code: code) {
+            guard let info = usIndex[code] else { return us.symbol }
+            return !info.nameKr.isEmpty ? info.nameKr : !info.nameEn.isEmpty ? info.nameEn : us.symbol
+        }
+        return stocks[code]?.nameKr ?? code
+    }
+
     func groupName(_ i: Int) -> String {
         let n = watchlist.names[i]
         return n.isEmpty ? WatchlistFile.defaultNames[i] : n
@@ -501,23 +570,28 @@ final class AppModel: ObservableObject {
 
     func loadGroupPrices() {
         priceTask?.cancel()
-        guard let client = marketClient else { return }
-        let codes = currentCodes
-        guard !codes.isEmpty else { priceLoading = false; return }
+        let codes = domesticCodes
+        let usSymbols = currentUsSymbols
+        let client = marketClient
+        let usClient = self.usClient
+        guard (client != nil && !codes.isEmpty) || (usClient != nil && !usSymbols.isEmpty) else { priceLoading = false; return }
         let group = activeGroup
         priceLoading = true
         let nxtList = codes.filter { priceMarket(for: $0) == "NX" }
         let krxList = codes.filter { priceMarket(for: $0) == "J" }
         priceTask = Task { [weak self] in
-            for (list, market) in [(nxtList, "NX"), (krxList, "J")] where !list.isEmpty {
-                await client.prices(codes: list, market: market) { code, p in
-                    Task { @MainActor in
-                        guard let self, self.activeGroup == group else { return }
-                        self.quotes.setPrice(code, p)
-                        self.priceLoadedAt = Date()
+            if let client {
+                for (list, market) in [(nxtList, "NX"), (krxList, "J")] where !list.isEmpty {
+                    await client.prices(codes: list, market: market) { code, p in
+                        Task { @MainActor in
+                            guard let self, self.activeGroup == group else { return }
+                            self.quotes.setPrice(code, p)
+                            self.priceLoadedAt = Date()
+                        }
                     }
                 }
             }
+            if let usClient { await self?.fetchUsQuotes(usSymbols, client: usClient, group: group) }
             await MainActor.run { [weak self] in
                 guard let self, self.activeGroup == group else { return }
                 self.priceLoading = false
@@ -526,19 +600,60 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// 미국 종목 현재가를 차례로 받는다. 그 사이 그룹이 바뀌었거나 작업이 취소되면 멈춘다.
+    private func fetchUsQuotes(_ symbols: [UsSymbol], client: MeritzClient, group: Int) async {
+        for s in symbols {
+            if Task.isCancelled { return }
+            do {
+                let q = try await client.usQuote(s)
+                guard activeGroup == group else { return }
+                quotes.setUsPrice(s.code, q)
+                priceLoadedAt = Date()
+                usQuoteError = nil
+            } catch {
+                guard activeGroup == group else { return }
+                usQuoteError = error.localizedDescription
+            }
+        }
+    }
+
+    /// 15초마다: 관심종목 화면에서 현재 그룹에 미국 종목이 있으면 현재가를 다시 받는다(실시간 연결이 없다).
+    private func refreshUsQuotes() {
+        guard tab == .watchlist, NSApplication.shared.isActive, usRefreshTask == nil, let client = usClient else { return }
+        let symbols = currentUsSymbols
+        guard !symbols.isEmpty else { return }
+        if UsMarketClock.session() == .closed, let at = usRefreshedAt, Date().timeIntervalSince(at) < 60 { return }
+        let group = activeGroup
+        usRefreshTask = Task { [weak self] in
+            await self?.fetchUsQuotes(symbols, client: client, group: group)
+            await MainActor.run { [weak self] in
+                self?.usRefreshedAt = Date()
+                self?.usRefreshTask = nil
+                self?.loadUsCharts()
+            }
+        }
+    }
+
     /// 현재 그룹 종목의 1일 분봉 차트를 받는다. 최근 5분 안에 받은 종목은 건너뛴다.
     private func loadCharts() {
-        chartTask?.cancel()
-        guard let client = marketClient else { return }
         let today = MarketClock.todayString()
         if chartDay != today {
             chartDay = today
             quotes.resetCharts()
             chartFetchedAt = [:]
         }
-        let codes = currentCodes.filter { code in
-            chartFetchedAt[code].map { Date().timeIntervalSince($0) > 300 } ?? true
-        }
+        loadDomesticCharts()
+        loadUsCharts()
+    }
+
+    private func isChartStale(_ code: String) -> Bool {
+        chartFetchedAt[code].map { Date().timeIntervalSince($0) > 300 } ?? true
+    }
+
+    private func loadDomesticCharts() {
+        chartTask?.cancel()
+        guard let client = marketClient else { return }
+        let codes = domesticCodes.filter(isChartStale)
         guard !codes.isEmpty else { return }
         chartTask = Task { [weak self] in
             for code in codes {
@@ -550,8 +665,27 @@ final class AppModel: ObservableObject {
         }
     }
 
+    private func loadUsCharts() {
+        usChartTask?.cancel()
+        guard let client = usClient else { return }
+        let symbols = currentUsSymbols.filter { isChartStale($0.code) }
+        guard !symbols.isEmpty else { return }
+        usChartTask = Task { [weak self] in
+            for s in symbols {
+                if Task.isCancelled { return }
+                guard let bars = try? await client.usBars(s) else { continue }
+                await MainActor.run { self?.setUsChart(s.code, bars) }
+            }
+        }
+    }
+
     private func setChart(_ code: String, _ bars: [MinuteBar]) {
         quotes.mergeChart(code, bars)
+        chartFetchedAt[code] = Date()
+    }
+
+    private func setUsChart(_ code: String, _ bars: [UsBar]) {
+        quotes.setUsChart(code, bars)
         chartFetchedAt[code] = Date()
     }
 
@@ -560,6 +694,14 @@ final class AppModel: ObservableObject {
     }
 
     private func fetchSingle(_ code: String) {
+        if let s = UsSymbol(code: code) {
+            guard let client = usClient else { return }
+            Task {
+                if let q = try? await client.usQuote(s) { quotes.setUsPrice(code, q) }
+                if let bars = try? await client.usBars(s) { setUsChart(code, bars) }
+            }
+            return
+        }
         guard let client = marketClient else { return }
         Task {
             if let p = try? await client.price(code: code, market: priceMarket(for: code)) { quotes.setPrice(code, p) }
@@ -745,7 +887,7 @@ final class AppModel: ObservableObject {
             // 관심종목은 NXT 프리마켓(08:00~08:50)에만 NXT 체결을 받고, 그 밖에는 KRX 체결(애프터마켓 포함)을 받는다.
             // 프리마켓에는 NXT 거래 종목만 구독한다.
             let premarket = MarketClock.isNxtPremarket()
-            socket.subscribeTrades(premarket ? currentCodes.filter(tradesOffHours) : currentCodes, krxOnly: !premarket)
+            socket.subscribeTrades(premarket ? domesticCodes.filter(tradesOffHours) : domesticCodes, krxOnly: !premarket)
         case .order:
             if !orderCode.isEmpty {
                 socket.subscribeTrades([orderCode])
