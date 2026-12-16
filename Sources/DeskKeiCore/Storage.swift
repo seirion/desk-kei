@@ -56,6 +56,8 @@ public struct WatchlistFile: Codable, Equatable {
     /// 이름을 바꾸지 않았을 때 쓰는 그룹 이름. 그룹 수는 이 목록의 길이다.
     public static let defaultNames = ["한국", "미국"]
     public static let groupCount = defaultNames.count
+    /// 미국 종목을 담는 그룹(미국). 이 그룹에서는 미국 종목도 검색해 추가할 수 있다.
+    public static let usGroup = 1
     public var groups: [[String]] = Array(repeating: [], count: WatchlistFile.groupCount)
     public var names: [String] = Array(repeating: "", count: WatchlistFile.groupCount)
     public init() {}

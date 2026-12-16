@@ -10,6 +10,9 @@ struct WatchlistView: View {
         VStack(spacing: 0) {
             groupTabs
             Divider()
+            if let message = usNotice {
+                Text(message).font(.caption).foregroundStyle(.secondary).padding(.vertical, 4)
+            }
             if model.priceLoading {
                 PriceLoadingLabel(quotes: model.quotes, total: model.currentCodes.count)
             }
@@ -25,7 +28,11 @@ struct WatchlistView: View {
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         ForEach(model.currentCodes, id: \.self) { code in
-                            WatchRow(quotes: model.quotes, code: code)
+                            if let us = UsSymbol(code: code) {
+                                UsWatchRow(quotes: model.quotes, symbol: us)
+                            } else {
+                                WatchRow(quotes: model.quotes, code: code)
+                            }
                             Divider()
                         }
                     }
@@ -36,6 +43,13 @@ struct WatchlistView: View {
             RenameGroupSheet(index: g.index)
         }
         .sheet(isPresented: $editing) { EditWatchlistSheet() }
+    }
+
+    /// 현재 그룹에 미국 종목이 있는데 시세를 못 받는 이유
+    private var usNotice: String? {
+        guard !model.currentUsSymbols.isEmpty else { return nil }
+        if model.usClient == nil { return "미국 종목 시세는 메리츠 계정으로 받습니다. 설정에서 메리츠 계정을 추가해 주세요." }
+        return model.usQuoteError.map { "미국 종목 시세를 받지 못했습니다: \($0)" }
     }
 
     private var groupTabs: some View {
@@ -90,7 +104,7 @@ private struct PriceLoadingLabel: View {
     let total: Int
 
     var body: some View {
-        Text("현재가 조회 중… (\(quotes.prices.count)/\(total))")
+        Text("현재가 조회 중… (\(quotes.prices.count + quotes.usPrices.count)/\(total))")
             .font(.caption).foregroundStyle(.secondary).padding(.vertical, 4)
     }
 }
@@ -180,6 +194,54 @@ private struct WatchRow: View {
     }
 }
 
+/// 미국 종목 행. 실시간 연결이 없어 15초마다 다시 받고, 주문·차트 화면은 국내 종목 전용이라 제거 메뉴만 둔다.
+private struct UsWatchRow: View {
+    @EnvironmentObject var model: AppModel
+    @ObservedObject var quotes: WatchQuotes
+    let symbol: UsSymbol
+
+    var body: some View {
+        let code = symbol.code
+        let quote = quotes.usPrices[code]
+        let change = quote?.changeText
+        let tint = color(for: change?.direction ?? .flat)
+
+        HStack {
+            UsSparkline(bars: quotes.usCharts[code] ?? [], prevClose: quote?.prevClose ?? 0)
+                .frame(width: WatchRow.chartWidth, height: 30)
+
+            HStack(spacing: 4) {
+                Text(model.watchName(code)).fontWeight(.medium)
+                Text(symbol.symbol).font(.caption).foregroundStyle(.secondary)
+                Text(symbol.exchangeName).font(.caption2).foregroundStyle(.secondary)
+                switch UsMarketClock.session() {
+                case .premarket: Badge(text: "프리", color: .gray)
+                case .after: Badge(text: "애프터", color: .gray)
+                case .regular, .closed: EmptyView()
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Text(quote.map { fmtUsd($0.price) } ?? (model.priceLoading ? "…" : ""))
+                .foregroundStyle(tint)
+                .monospacedDigit()
+                .frame(width: 130, alignment: .trailing)
+
+            Text(change?.text ?? "")
+                .foregroundStyle(tint)
+                .monospacedDigit()
+                .frame(width: 170, alignment: .trailing)
+
+            Color.clear.frame(width: 56, height: 1)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 6)
+        .contextMenu {
+            Button("관심종목에서 제거", role: .destructive) { model.toggleWatch(code) }
+        }
+    }
+}
+
 /// 전일 종가 대비 종가의 등락. 상·하한가 구분은 하지 않고 방향만 본다.
 private func changeFromPrev(close: Int, prev: Int) -> (text: String, direction: PriceDirection) {
     guard prev > 0 else { return ("", .flat) }
@@ -206,7 +268,7 @@ private struct EditWatchlistSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 16).padding(.bottom, 8)
             Divider()
-            ReorderableTable(rows: codes.map { ReorderRow(id: $0, title: model.stocks[$0]?.nameKr ?? $0, subtitle: $0) }, onMove: { order in
+            ReorderableTable(rows: codes.map { ReorderRow(id: $0, title: model.watchName($0), subtitle: UsSymbol(code: $0)?.symbol ?? $0) }, onMove: { order in
                 codes = order
                 model.setWatchCodes(order)
             }, onRemove: { code in
