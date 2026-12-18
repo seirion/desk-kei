@@ -122,7 +122,12 @@
     marksEl.appendChild(el);
     return el;
   }
-  function groupDigits(n) { return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
+  function groupDigits(n) {
+    var digits = (chart.getSymbol() || {}).pricePrecision || 0;
+    var parts = n.toFixed(digits).split('.');
+    parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    return parts.join('.');
+  }
 
   function placeMark(el, index, price, current) {
     var point = chart.convertToPixel({ dataIndex: index, value: price }, { paneId: 'candle_pane' });
@@ -218,11 +223,22 @@
       notifyLatest();
     },
 
-    setSymbol: function (ticker) {
+    // 시간대와 가격 소수 자릿수는 종목마다 다르다(국내 Asia/Seoul·0, 미국 America/New_York·2~4).
+    setSymbol: function (ticker, pricePrecision, timezone) {
       chart.removeOverlay();
       lastCumVolume = null;
       lastLatestKey = lastHoverKey = null;
-      chart.setSymbol({ ticker: ticker, pricePrecision: 0, volumePrecision: 0 });
+      chart.setTimezone(timezone || 'Asia/Seoul');
+      chart.setSymbol({ ticker: ticker, pricePrecision: pricePrecision || 0, volumePrecision: 0 });
+    },
+
+    // 주기적으로 다시 받은 최근 봉으로 마지막 봉을 고치고 새 봉을 잇는다. 이미 있는 것보다 오래된 봉은 무시한다.
+    updateBars: function (bars) {
+      var list = chart.getDataList();
+      if (!list.length || !barCallback) return;
+      var lastTimestamp = list[list.length - 1].timestamp;
+      bars.forEach(function (bar) { if (bar.timestamp >= lastTimestamp) barCallback(bar); });
+      notifyLatest();
     },
 
     setPeriod: function (type, span) {

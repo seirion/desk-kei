@@ -186,6 +186,8 @@ private struct WatchRow: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 6)
+        .contentShape(Rectangle())
+        .onTapGesture { model.goToChart(code: code, name: name) }
         .contextMenu {
             Button("주문") { model.goToOrder(code: code, name: name) }
             Button("차트") { model.goToChart(code: code, name: name) }
@@ -194,7 +196,7 @@ private struct WatchRow: View {
     }
 }
 
-/// 미국 종목 행. 실시간 연결이 없어 15초마다 다시 받고, 주문·차트 화면은 국내 종목 전용이라 제거 메뉴만 둔다.
+/// 미국 종목 행. 실시간 연결이 없어 15초마다 다시 받는다. 누르면 차트로 가고, 주문 화면은 국내 종목 전용이다.
 private struct UsWatchRow: View {
     @EnvironmentObject var model: AppModel
     @ObservedObject var quotes: WatchQuotes
@@ -236,7 +238,10 @@ private struct UsWatchRow: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 6)
+        .contentShape(Rectangle())
+        .onTapGesture { model.goToChart(code: code, name: model.watchName(code)) }
         .contextMenu {
+            Button("차트") { model.goToChart(code: code, name: model.watchName(code)) }
             Button("관심종목에서 제거", role: .destructive) { model.toggleWatch(code) }
         }
     }

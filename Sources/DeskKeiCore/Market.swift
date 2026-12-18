@@ -100,6 +100,17 @@ public func fmt(_ n: Int) -> String {
     groupingFormatter.string(from: NSNumber(value: n)) ?? String(n)
 }
 
+/// 소수 `decimals` 자리까지 천 단위 구분해 표시한다(`1,234.50`).
+public func fmtDecimal(_ v: Double, decimals: Int) -> String {
+    groupingFormatter.minimumFractionDigits = decimals
+    groupingFormatter.maximumFractionDigits = decimals
+    defer {
+        groupingFormatter.minimumFractionDigits = 0
+        groupingFormatter.maximumFractionDigits = 0
+    }
+    return groupingFormatter.string(from: NSNumber(value: v)) ?? String(v)
+}
+
 public func fmtSigned(_ n: Int) -> String {
     n > 0 ? "+\(fmt(n))" : fmt(n)
 }

@@ -53,14 +53,16 @@ import Foundation
 
     @Test func barsKeepLatestTradingDayExtendedHoursOnly() {
         func row(_ date: String, _ hour: String, _ price: String) -> [String: Any] { ["korea_date": date, "korea_hour": hour, "prpr": price] }
-        // 한국 12/16 18:00 = 동부 04:00(겨울). 그 앞(17:00)은 야간거래라 뺀다.
-        let rows = [row("20261216", "201000", "328.81"), row("20261216", "190000", "329.04"), row("20261216", "180000", "329.08"),
-                    row("20261216", "170000", "328.80")]
+        // 응답 시각은 봉이 끝나는 시각이다. 한국 12/16 18:10 = 동부 04:10(겨울) 은 04:00~04:10 봉이고,
+        // 18:00(동부 04:00)은 03:50~04:00 봉이라 야간거래로 뺀다.
+        let rows = [row("20261216", "201000", "328.81"), row("20261216", "191000", "329.04"), row("20261216", "181000", "329.08"),
+                    row("20261216", "180000", "329.02"), row("20261216", "170000", "328.80")]
         let bars = UsBar.bars(from: rows)
-        #expect(bars.map(\.minute) == [4 * 60, 5 * 60, 6 * 60 + 10])
+        #expect(bars.map(\.minute) == [4 * 60, 5 * 60, 6 * 60])
         #expect(bars.first?.price == 329.08)
         #expect(UsBar.coversSessionStart(rows))
         #expect(!UsBar.coversSessionStart(Array(rows.prefix(2))))
+        #expect(!UsBar.coversSessionStart(Array(rows.prefix(3))))
     }
 
     @Test func easternTimeFollowsDaylightSaving() {

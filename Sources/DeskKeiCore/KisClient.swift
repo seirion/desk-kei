@@ -235,8 +235,8 @@ public final class KisClient {
         let close = int(row["stck_prpr"])
         guard close > 0 else { return nil }
         return Candle(timestamp: Int(time.timeIntervalSince1970 * 1000),
-                      open: int(row["stck_oprc"]), high: int(row["stck_hgpr"]), low: int(row["stck_lwpr"]),
-                      close: close, volume: int(row["cntg_vol"]))
+                      open: Double(int(row["stck_oprc"])), high: Double(int(row["stck_hgpr"])), low: Double(int(row["stck_lwpr"])),
+                      close: Double(close), volume: int(row["cntg_vol"]))
     }
 
     static func periodCandle(_ row: [String: Any]) -> Candle? {
@@ -244,8 +244,8 @@ public final class KisClient {
         let close = int(row["stck_clpr"])
         guard close > 0 else { return nil }
         return Candle(timestamp: Int(day.timeIntervalSince1970 * 1000),
-                      open: int(row["stck_oprc"]), high: int(row["stck_hgpr"]), low: int(row["stck_lwpr"]),
-                      close: close, volume: int(row["acml_vol"]))
+                      open: Double(int(row["stck_oprc"])), high: Double(int(row["stck_hgpr"])), low: Double(int(row["stck_lwpr"])),
+                      close: Double(close), volume: int(row["acml_vol"]))
     }
 
     /// 초당 거래건수 제한에 걸리면 잠시 기다렸다가 다시 시도한다.
