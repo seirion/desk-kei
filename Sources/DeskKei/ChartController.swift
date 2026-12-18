@@ -21,6 +21,8 @@ final class ChartController: NSObject, ObservableObject {
 
     let webView: WKWebView
     var client: () -> KisClient? = { nil }
+    /// 미국 종목의 봉은 메리츠 해외시세로 받는다.
+    var usClient: () -> MeritzClient? = { nil }
 
     private let prefsStore = JSONStore("chart.json")
     /// 저장된 지표를 되살리기 전에 오는 지표 알림(기본 지표)이 저장값을 덮어쓰지 않게 한다.
@@ -30,6 +32,9 @@ final class ChartController: NSObject, ObservableObject {
     private var requested = ""
     /// 분봉을 합치기 위한 1분봉 원본 (현재 종목)
     private var minuteRaw: [Candle] = []
+    /// 미국 종목의 일봉 전체(주봉·월봉의 재료)와 받은 시각
+    private var usDays: [Candle] = []
+    private var usDaysAt: Date?
     private var generation = 0
 
     override init() {
@@ -101,8 +106,22 @@ final class ChartController: NSObject, ObservableObject {
         readout.hovered = nil
         readout.latest = nil
         minuteRaw = []
+        usDays = []
+        usDaysAt = nil
         generation += 1
-        run("kei.setSymbol('\(code)')")
+        let symbol = code
+        guard let us = UsSymbol(code: symbol) else {
+            run("kei.setSymbol('\(symbol)', 0, 'Asia/Seoul')")
+            return
+        }
+        // 1달러 미만 종목은 소수 넷째 자리까지 보이게, 그 밖에는 둘째 자리까지. 현재가를 보고 정한다.
+        let generation = generation
+        Task {
+            let price = try? await usClient()?.usQuote(us).price
+            guard generation == self.generation, symbol == self.code else { return }
+            let precision = (price ?? 2) < 1 ? 4 : 2
+            run("kei.setSymbol('\(symbol)', \(precision), 'America/New_York')")
+        }
     }
 
     private func run(_ script: String) {
@@ -112,7 +131,15 @@ final class ChartController: NSObject, ObservableObject {
     // MARK: 봉 조회
 
     private func loadBars(id: Int, loadType: String, timestamp: Double?, period: ChartPeriod, ticker: String) {
-        guard let client = client(), loadType == "init" || loadType == "forward" else {
+        guard loadType == "init" || loadType == "forward" else {
+            deliver(id, bars: [], more: false)
+            return
+        }
+        if let us = UsSymbol(code: ticker) {
+            loadUsBars(id: id, loadType: loadType, timestamp: timestamp, period: period, symbol: us)
+            return
+        }
+        guard let client = client() else {
             deliver(id, bars: [], more: false)
             return
         }
@@ -148,6 +175,67 @@ final class ChartController: NSObject, ObservableObject {
             let before = older ? timestamp.map { Date(timeIntervalSince1970: $0 / 1000) } : nil
             let page = try await client.periodCandles(code: ticker, period: period, endBefore: before)
             return (page, page.count >= 100)
+        }
+    }
+
+    private func loadUsBars(id: Int, loadType: String, timestamp: Double?, period: ChartPeriod, symbol: UsSymbol) {
+        guard let client = usClient() else {
+            errorMessage = "미국 종목 차트는 메리츠 계정으로 받습니다. 설정에서 메리츠 계정을 추가해 주세요."
+            deliver(id, bars: [], more: false)
+            return
+        }
+        let generation = generation
+        Task {
+            do {
+                let (bars, more) = try await fetchUs(client, symbol, period, older: loadType == "forward", timestamp)
+                guard generation == self.generation else { return }
+                errorMessage = nil
+                deliver(id, bars: bars, more: more)
+            } catch {
+                guard generation == self.generation else { return }
+                errorMessage = "차트를 불러오지 못했습니다: \(error.localizedDescription)"
+                deliver(id, bars: [], more: false)
+            }
+        }
+    }
+
+    private func fetchUs(_ client: MeritzClient, _ symbol: UsSymbol, _ period: ChartPeriod,
+                         older: Bool, _ timestamp: Double?) async throws -> (bars: [Candle], more: Bool) {
+        switch period {
+        case .minute(let span):
+            let before = older ? timestamp.map { Date(timeIntervalSince1970: $0 / 1000) } : nil
+            let page = try await client.usMinuteCandles(symbol, minutes: span, before: before)
+            return (page.candles, page.more)
+        case .day, .week, .month:
+            // 일봉은 한 번에 전부 오므로 더 과거를 따로 받지 않는다. 주봉·월봉은 그 일봉을 합친다.
+            if older { return ([], false) }
+            if usDays.isEmpty || usDaysAt.map({ Date().timeIntervalSince($0) > 60 }) ?? true {
+                usDays = try await client.usDayCandles(symbol)
+                usDaysAt = Date()
+            }
+            return (UsCandleSeries.aggregate(days: usDays, period: period), false)
+        }
+    }
+
+    /// 미국 종목은 실시간 체결이 없어서, 화면이 주기적으로 부른다. 최근 봉만 다시 받아 마지막 봉을 고치고 새 봉을 잇는다.
+    func refreshUs() async {
+        guard ready, let symbol = UsSymbol(code: code), let client = usClient() else { return }
+        let generation = generation, ticker = code, period = period
+        do {
+            let bars: [Candle]
+            switch period {
+            case .minute(let span):
+                bars = try await client.usMinuteCandles(symbol, minutes: span, pages: 1).candles
+            case .day, .week, .month:
+                guard !usDays.isEmpty else { return }
+                usDays = CandleSeries.merge(usDays + (try await client.usDayCandles(symbol, latestOnly: true)))
+                bars = Array(UsCandleSeries.aggregate(days: usDays, period: period).suffix(3))
+            }
+            guard generation == self.generation, ticker == code, period == self.period,
+                  let data = try? JSONEncoder().encode(bars), let json = String(data: data, encoding: .utf8) else { return }
+            run("kei.updateBars(\(json))")
+        } catch {
+            // 다음 주기에 다시 시도한다. 처음 받아 온 봉은 그대로 보인다.
         }
     }
 
@@ -189,8 +277,8 @@ final class ChartController: NSObject, ObservableObject {
 
     private static func candle(_ value: Any?) -> Candle? {
         guard let o = value as? [String: Any], let ts = o["timestamp"] as? Double else { return nil }
-        func n(_ key: String) -> Int { Int((o[key] as? Double) ?? 0) }
-        return Candle(timestamp: Int(ts), open: n("open"), high: n("high"), low: n("low"), close: n("close"), volume: n("volume"))
+        func n(_ key: String) -> Double { (o[key] as? Double) ?? 0 }
+        return Candle(timestamp: Int(ts), open: n("open"), high: n("high"), low: n("low"), close: n("close"), volume: Int(n("volume")))
     }
 }
 

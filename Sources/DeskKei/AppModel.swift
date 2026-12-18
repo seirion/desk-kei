@@ -895,7 +895,8 @@ final class AppModel: ObservableObject {
                 loadInitialOrderBook()
             }
         case .chart:
-            if !chartCode.isEmpty { socket.subscribeTrades([chartCode]) }
+            // 미국 종목 차트는 실시간 연결이 없어 차트 화면이 주기적으로 조회한다.
+            socket.subscribeTrades(chartCode.isEmpty || UsSymbol(code: chartCode) != nil ? [] : [chartCode])
         case .futures:
             // 거래 탭의 시세는 REST 로 주기적으로 조회하고, 호가만 실시간(최대 10호가)으로 받는다.
             socket.setFuturesBook(code: futuresCode.isEmpty ? nil : futuresCode, kind: futuresKind)

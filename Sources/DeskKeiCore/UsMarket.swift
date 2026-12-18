@@ -177,7 +177,7 @@ public struct UsQuote: Equatable {
     }
 }
 
-/// 1일 선차트의 한 점. minute 은 미국 동부시간 자정부터의 분.
+/// 1일 선차트의 한 점. minute 은 봉이 시작하는 시각으로, 미국 동부시간 자정부터의 분.
 public struct UsBar: Equatable {
     public var minute: Int
     public var price: Double
@@ -199,9 +199,11 @@ public enum UsMarketClock {
     public static let regularOpen = 9 * 60 + 30
     public static let regularClose = 16 * 60
 
-    private static var calendar: Calendar {
+    /// 동부시간 달력. 주는 월요일에 시작한다.
+    static var calendar: Calendar {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = newYork
+        cal.firstWeekday = 2
         return cal
     }
 
@@ -235,11 +237,12 @@ public enum UsMarketClock {
 extension UsBar {
     /// 분봉 응답 행(최신순)에서 가장 최근 거래일의 04:00~20:00(동부) 봉만 시간순으로 돌려준다.
     /// 그 앞의 야간거래(20:00~04:00)는 거래일이 달라 누적거래량이 이어지지 않으므로 뺀다.
-    static func bars(from rows: [[String: Any]]) -> [UsBar] {
+    /// 응답의 시각은 봉이 끝나는 시각이라 `minutes` 만큼 빼서 봉 시작 시각으로 쓴다.
+    static func bars(from rows: [[String: Any]], minutes: Int = 10) -> [UsBar] {
         let points: [(day: String, minute: Int, price: Double)] = rows.compactMap { r in
             guard let t = UsMarketClock.easternTime(koreaDate: str(r["korea_date"]), koreaHour: str(r["korea_hour"])) else { return nil }
             let price = BrokerNumber.double(r["prpr"])
-            return price > 0 ? (t.day, t.minute, price) : nil
+            return price > 0 ? (t.day, t.minute - minutes, price) : nil
         }
         guard let day = points.map(\.day).max() else { return [] }
         var byMinute: [Int: Double] = [:]
@@ -250,10 +253,10 @@ extension UsBar {
     }
 
     /// 수집을 더 이어 갈지: 받은 행 중 가장 오래된 것이 최근 거래일의 04:00 보다 앞서면 충분하다.
-    static func coversSessionStart(_ rows: [[String: Any]]) -> Bool {
+    static func coversSessionStart(_ rows: [[String: Any]], minutes: Int = 10) -> Bool {
         let times = rows.compactMap { UsMarketClock.easternTime(koreaDate: str($0["korea_date"]), koreaHour: str($0["korea_hour"])) }
         guard let newest = times.map(\.day).max() else { return true }
-        return times.contains { $0.day < newest || ($0.day == newest && $0.minute < UsMarketClock.startMinute) }
+        return times.contains { $0.day < newest || ($0.day == newest && $0.minute - minutes < UsMarketClock.startMinute) }
     }
 }
 
@@ -282,7 +285,7 @@ extension MeritzClient {
         return UsBar.bars(from: rows)
     }
 
-    private func usCall(path: String, _ s: UsSymbol, extra: [String: String]) async throws -> [String: Any] {
+    func usCall(path: String, _ s: UsSymbol, extra: [String: String]) async throws -> [String: Any] {
         func query(_ realtime: String) -> [String: String] {
             ["mrkt_div_code": "OV", "mrkt_cls_code": s.exchange, "iscd": s.apiSymbol, "dely_rltm_cls_code": realtime].merging(extra) { a, _ in a }
         }

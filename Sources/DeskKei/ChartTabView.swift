@@ -18,7 +18,8 @@ struct ChartTabView: View {
         // 웹뷰는 처음 이 화면을 열 때 만들고, 이후에는 숨겨 두어 상태를 유지한다.
         Group {
             if started {
-                ChartView(live: model.live, client: { model.marketClient }, code: code, name: name, currentPrice: currentPrice, recent: prefs.recent, onRemoveRecent: removeRecent) { code, name in
+                ChartView(live: model.live, client: { model.marketClient }, usClient: { model.usClient },
+                          active: model.tab == .chart, code: code, name: name, currentPrice: currentPrice, recent: prefs.recent, onRemoveRecent: removeRecent) { code, name in
                     Task { await select(code: code, name: name) }
                 }
             } else {
@@ -49,13 +50,15 @@ struct ChartTabView: View {
 
     private func select(code newCode: String, name newName: String) async {
         code = newCode
-        name = model.stocks[newCode]?.nameKr ?? newName
+        name = UsSymbol(code: newCode) != nil
+            ? (model.usIndex[newCode] != nil ? model.watchName(newCode) : newName)
+            : (model.stocks[newCode]?.nameKr ?? newName)
         prefs.touch(code: newCode, name: name)
         prefsStore.save(prefs)
         currentPrice = nil
         model.chartStockChanged(code: newCode)
 
-        guard let client = model.marketClient else { return }
+        guard UsSymbol(code: newCode) == nil, let client = model.marketClient else { return }
         let p = try? await client.price(code: newCode)
         guard code == newCode else { return }   // 그 사이 다른 종목을 골랐으면 버린다
         currentPrice = p

@@ -3,12 +3,12 @@ import Foundation
 /// OHLCV 봉. timestamp 는 봉이 시작하는 시각(epoch 밀리초).
 public struct Candle: Codable, Equatable {
     public var timestamp: Int
-    public var open: Int
-    public var high: Int
-    public var low: Int
-    public var close: Int
+    public var open: Double
+    public var high: Double
+    public var low: Double
+    public var close: Double
     public var volume: Int
-    public init(timestamp: Int, open: Int, high: Int, low: Int, close: Int, volume: Int) {
+    public init(timestamp: Int, open: Double, high: Double, low: Double, close: Double, volume: Int) {
         self.timestamp = timestamp
         self.open = open
         self.high = high
