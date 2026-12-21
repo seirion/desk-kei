@@ -125,6 +125,7 @@ struct OrderHistoryView: View {
         defer { cancelingId = nil }
         do {
             _ = try await client.cancel(item)
+            model.refreshPendingOrders()
         } catch {
             actionMessage = error.localizedDescription
         }

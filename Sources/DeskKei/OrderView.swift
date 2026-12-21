@@ -33,6 +33,8 @@ struct OrderView: View {
     @State private var confirmMessage: String?
     @State private var modifyTarget: DailyOrderItem?
     @State private var started = false
+    /// 계정의 미체결 주문 전부. 호가창에는 현재 종목 것만 보여 준다.
+    @State private var pendingOrders: [DailyOrderItem] = []
 
     private let prefsStore = JSONStore("order.json")
 
@@ -67,6 +69,12 @@ struct OrderView: View {
             if tab == .order { Task { await loadHoldings() } }
         }
         .onChange(of: model.assetsVersion) { _ in Task { await loadHoldings() } }
+        .onChange(of: model.pendingVersion) { _ in Task { await loadPendingOrders() } }
+        .onChange(of: model.account.name) { _ in
+            pendingOrders = []
+            Task { await loadPendingOrders() }
+        }
+        .task(id: model.tab == .order && subTab == .order) { await pollPendingOrders() }
         .task(id: resultMessage) {
             guard resultMessage != nil else { return }
             try? await Task.sleep(nanoseconds: 5_000_000_000)
@@ -91,7 +99,8 @@ struct OrderView: View {
 
     private var orderLayout: some View {
         HStack(alignment: .top, spacing: 0) {
-            OrderBookPanel(live: model.live, currentPrice: currentPrice, hasCode: !code.isEmpty) { inputPrice = String($0) }
+            OrderBookPanel(live: model.live, currentPrice: currentPrice, hasCode: !code.isEmpty,
+                           myOrders: MyOrderLevels(items: pendingOrders, code: code)) { inputPrice = String($0) }
                 .frame(width: 240)
             Divider()
             ScrollView {
@@ -382,6 +391,27 @@ struct OrderView: View {
         if let r = try? await client.balance() { holdings = r.assets }
     }
 
+    /// 미체결 주문 조회. 종목과 상관없이 계정 전체를 한 번에 받고 호가창에서 종목별로 거른다.
+    private func loadPendingOrders() async {
+        guard model.account.broker.supportsTrading, let client = model.tradingClient else {
+            pendingOrders = []
+            return
+        }
+        let account = model.account.name
+        guard let items = try? await client.dailyOrders(.pending), account == model.account.name else { return }
+        pendingOrders = items.filter { $0.remainQty > 0 && !$0.canceled }
+    }
+
+    /// 주문 화면을 보는 동안 주기적으로 미체결을 다시 받는다. KIS 는 체결 통보가 오므로 느슨하게, 통보가 없는 증권사는 촘촘하게.
+    private func pollPendingOrders() async {
+        guard model.tab == .order, subTab == .order else { return }
+        while !Task.isCancelled {
+            await loadPendingOrders()
+            let seconds: UInt64 = model.account.broker == .kis ? 30 : 10
+            try? await Task.sleep(nanoseconds: seconds * 1_000_000_000)
+        }
+    }
+
     private func refreshBuyable() {
         guard side == .buy, !code.isEmpty, let price = priceNum, price > 0, let client = model.tradingClient else { return }
         let target = code
@@ -439,6 +469,7 @@ struct OrderView: View {
             }
             // KIS 는 체결 통보가 와서 알아서 갱신되지만 KB 는 통보가 없어 직접 갱신한다.
             if model.account.broker != .kis { model.refreshAssets() }
+            model.refreshPendingOrders()
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -452,10 +483,11 @@ private struct OrderBookPanel: View {
     @ObservedObject var live: LiveMarket
     let currentPrice: KisPrice?
     let hasCode: Bool
+    let myOrders: MyOrderLevels
     let onPick: (Int) -> Void
 
     var body: some View {
-        OrderBookTable(book: live.orderBook, currentPrice: currentPrice, hasCode: hasCode, onPick: onPick)
+        OrderBookTable(book: live.orderBook, currentPrice: currentPrice, hasCode: hasCode, myOrders: myOrders, onPick: onPick)
     }
 }
 
@@ -466,6 +498,8 @@ struct OrderBookTable: View {
     let hasCode: Bool
     /// true 면 가격이 0 인 빈 호가 단계를 비워 둔다 (거래가 드문 옵션 등)
     var hideEmptyLevels = false
+    /// 내 미체결 주문. 같은 가격 줄에 `내 수량` 배지를 붙인다.
+    var myOrders = MyOrderLevels()
     let onPick: (Int) -> Void
 
     var body: some View {
@@ -524,7 +558,30 @@ struct OrderBookTable: View {
             ForEach(Array(bids.enumerated()), id: \.offset) { _, level in
                 row(level, maxQty: maxQty, tint: .up, qtyFirst: false)
             }
+            let offBook = myOrders.offBookOrders(shownPrices: Set((book.asks + book.bids).map(\.price).filter { $0 > 0 }))
+            if offBook > 0 {
+                Text("호가 밖 미체결 \(offBook)건").font(.caption2).foregroundStyle(.secondary).padding(.vertical, 4)
+            }
             Spacer(minLength: 0)
+        }
+    }
+
+    /// 내 미체결 잔량 배지. 매수는 빨강, 매도는 파랑이고 호가창 바깥쪽 끝에 붙는다.
+    @ViewBuilder
+    private func myOrderBadges(at price: Int) -> some View {
+        let entries = myOrders.entries(at: price)
+        if !entries.isEmpty {
+            HStack(spacing: 2) {
+                ForEach(Array(entries.enumerated()), id: \.offset) { _, entry in
+                    Text("내 \(fmt(entry.qty))")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 4)
+                        .background(entry.side == .buy ? Color.up : Color.down, in: Capsule())
+                }
+            }
+            .padding(.horizontal, 2)
+            .help("내 미체결 \(entries.map { "\($0.side == .buy ? "매수" : "매도") \(fmt($0.qty))주" }.joined(separator: ", "))")
         }
     }
 
@@ -544,6 +601,9 @@ struct OrderBookTable: View {
                     .frame(maxWidth: .infinity, alignment: qtyFirst ? .trailing : .leading)
             }
             Text(hidden ? "" : fmt(level.qty)).font(.caption).padding(.horizontal, 4)
+        }
+        .overlay(alignment: qtyFirst ? .leading : .trailing) {
+            if !hidden, level.price > 0 { myOrderBadges(at: level.price) }
         }
         let price = HStack(spacing: 4) {
             Text(hidden ? "" : fmt(level.price)).foregroundStyle(tint)
