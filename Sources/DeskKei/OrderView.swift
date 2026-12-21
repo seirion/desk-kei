@@ -573,7 +573,7 @@ struct OrderBookTable: View {
         if !entries.isEmpty {
             HStack(spacing: 2) {
                 ForEach(Array(entries.enumerated()), id: \.offset) { _, entry in
-                    Text("내 \(fmt(entry.qty))")
+                    Text(fmt(entry.qty))
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 4)
