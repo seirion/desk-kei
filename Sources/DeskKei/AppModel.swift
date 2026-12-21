@@ -213,6 +213,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var orderRequestName = ""
     /// 체결 통보 등으로 잔고를 다시 읽어야 할 때 증가
     @Published private(set) var assetsVersion = 0
+    /// 미체결 주문이 바뀌었을 수 있을 때 올라간다. 주문 화면의 호가창이 내 미체결을 다시 받는다.
+    @Published private(set) var pendingVersion = 0
     /// 선물/옵션 화면에서 보고 있는 종목 (실시간 호가 구독 대상)
     private var futuresCode = ""
     private var futuresKind: FuturesKind = .future
@@ -502,6 +504,7 @@ final class AppModel: ObservableObject {
 
     /// 총자산·보유 종목을 다시 불러온다.
     func refreshAssets() { assetsVersion += 1 }
+    func refreshPendingOrders() { pendingVersion += 1 }
 
     private func accountChanged() {
         assetsVersion += 1
@@ -938,6 +941,7 @@ final class AppModel: ObservableObject {
         case .execution(let exec):
             toasts.append(exec)
             assetsVersion += 1
+            pendingVersion += 1
             let id = exec.id
             DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
                 self?.toasts.removeAll { $0.id == id }
