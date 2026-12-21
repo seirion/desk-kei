@@ -182,6 +182,10 @@ final class AppModel: ObservableObject {
     private(set) var usIndex: [String: UsStockInfo] = [:]
     /// 마지막 미국 시세 조회가 실패했으면 그 이유. 성공하면 nil.
     @Published private(set) var usQuoteError: String?
+    /// 미국 종목 실시간 연결(메리츠 WebSocket) 상태. 연결돼 있으면 true.
+    @Published private(set) var usStreamConnected = false
+    /// 실시간 연결에서 받은 오류나 안내. 있으면 REST 로만 갱신한다.
+    @Published private(set) var usStreamNote: String?
     @Published var activeGroup: Int { didSet { groupChanged(from: oldValue) } }
     @Published var confirmOrders: Bool { didSet { saveState() } }
     @Published var appearance: AppearanceMode {
@@ -231,6 +235,11 @@ final class AppModel: ObservableObject {
     private var chartTask: Task<Void, Never>?
     private var usChartTask: Task<Void, Never>?
     private var usRefreshTask: Task<Void, Never>?
+    private var usStream: MeritzWebSocket?
+    private var usStreamKey = ""
+    /// 종목별로 실시간 체결을 마지막으로 반영한 시각. 최근이면 REST 조회를 건너뛴다.
+    private var usTickAt: [String: Date] = [:]
+    private static let usTickFreshSeconds: TimeInterval = 30
     private var usRefreshedAt: Date?
     private var usTimer: Timer?
     private var chartFetchedAt: [String: Date] = [:]
@@ -569,6 +578,7 @@ final class AppModel: ObservableObject {
         quotes.resetPrices()
         loadGroupPrices()
         if tab == .watchlist { applySubscription() }
+        syncUsStream()
     }
 
     func loadGroupPrices() {
@@ -607,6 +617,7 @@ final class AppModel: ObservableObject {
     private func fetchUsQuotes(_ symbols: [UsSymbol], client: MeritzClient, group: Int) async {
         for s in symbols {
             if Task.isCancelled { return }
+            if let at = usTickAt[s.code], Date().timeIntervalSince(at) < Self.usTickFreshSeconds { continue }
             do {
                 let q = try await client.usQuote(s)
                 guard activeGroup == group else { return }
@@ -620,8 +631,50 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// 15초마다: 관심종목 화면에서 현재 그룹에 미국 종목이 있으면 현재가를 다시 받는다(실시간 연결이 없다).
+    /// 관심종목 화면이 앞에 있을 때만 현재 그룹의 미국 종목(최대 20개)을 메리츠 실시간으로 구독한다.
+    /// 화면을 떠나거나 앱이 뒤로 가면 연결을 닫는다. 메리츠 계정이 바뀌면 새 연결로 갈아탄다.
+    /// 15초 타이머와 화면 전환 때마다 불러서 계정·종목·화면 변화를 따라간다.
+    private func syncUsStream() {
+        let wanted: [UsSymbol] = tab == .watchlist && NSApplication.shared.isActive ? currentUsSymbols : []
+        guard !wanted.isEmpty, let acc = usAccount else {
+            usStream?.disconnect()
+            usStream = nil
+            usStreamKey = ""
+            if usStreamConnected { usStreamConnected = false }
+            return
+        }
+        let key = acc.appKey + "|" + acc.appSecret
+        if usStream == nil || usStreamKey != key {
+            usStream?.disconnect()
+            let ws = MeritzWebSocket(client: MeritzClient(account: acc))
+            ws.onTick = { [weak self] symbol, tick in self?.handleUsTick(symbol, tick) }
+            ws.onError = { [weak self] message in self?.usStreamNote = message }
+            ws.onStatusChange = { [weak self] connected in
+                self?.usStreamConnected = connected
+                if connected { self?.usStreamNote = nil }
+            }
+            usStream = ws
+            usStreamKey = key
+        }
+        usStream?.setSymbols(wanted)
+    }
+
+    private func handleUsTick(_ symbol: UsSymbol, _ tick: UsTick) {
+        // 지연 시세는 REST 로 받는 실시간 시세를 되돌릴 수 있어 쓰지 않는다.
+        guard !tick.delayed else {
+            usStreamNote = "지연 시세가 와서 실시간 체결은 쓰지 않습니다"
+            return
+        }
+        let code = symbol.code
+        quotes.setUsPrice(code, (quotes.usPrices[code] ?? UsQuote(price: tick.price)).applying(tick))
+        usTickAt[code] = Date()
+        priceLoadedAt = Date()
+        if usStreamNote != nil { usStreamNote = nil }
+    }
+
+    /// 15초마다: 관심종목 화면에서 현재 그룹에 미국 종목이 있으면 현재가를 다시 받는다. 실시간 체결이 최근에 온 종목은 건너뛴다.
     private func refreshUsQuotes() {
+        syncUsStream()
         guard tab == .watchlist, NSApplication.shared.isActive, usRefreshTask == nil, let client = usClient else { return }
         let symbols = currentUsSymbols
         guard !symbols.isEmpty else { return }
@@ -848,6 +901,7 @@ final class AppModel: ObservableObject {
         }
         // 탭을 옮길 때마다 재구독: 그 사이 시간대(정규장/NXT)가 바뀌었을 수 있다.
         applySubscription()
+        syncUsStream()
     }
 
     private var isPriceStale: Bool {
@@ -857,6 +911,7 @@ final class AppModel: ObservableObject {
 
     /// 앱이 다시 활성화되거나 깨어났을 때: 시간대가 바뀌었으면 구독·시세를 다시 잡고, 아니어도 관심종목 시세가 오래됐으면 다시 받는다.
     private func resumeCheck() {
+        syncUsStream()
         if checkMarketSession() { return }
         if tab == .watchlist, isPriceStale { loadGroupPrices() }
     }

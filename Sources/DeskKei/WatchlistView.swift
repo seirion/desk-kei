@@ -49,7 +49,9 @@ struct WatchlistView: View {
     private var usNotice: String? {
         guard !model.currentUsSymbols.isEmpty else { return nil }
         if model.usClient == nil { return "미국 종목 시세는 메리츠 계정으로 받습니다. 설정에서 메리츠 계정을 추가해 주세요." }
-        return model.usQuoteError.map { "미국 종목 시세를 받지 못했습니다: \($0)" }
+        if let error = model.usQuoteError { return "미국 종목 시세를 받지 못했습니다: \(error)" }
+        if let note = model.usStreamNote { return "미국 종목 실시간 연결: \(note). 15초마다 갱신합니다." }
+        return model.usStreamConnected ? "미국 종목 실시간 연결됨 · 체결이 없는 동안은 15초마다 갱신" : nil
     }
 
     private var groupTabs: some View {
@@ -196,7 +198,7 @@ private struct WatchRow: View {
     }
 }
 
-/// 미국 종목 행. 실시간 연결이 없어 15초마다 다시 받는다. 누르면 차트로 가고, 주문 화면은 국내 종목 전용이다.
+/// 미국 종목 행. 메리츠 실시간 체결로 바뀌고, 체결이 없는 동안은 15초마다 다시 받는다. 누르면 차트로 가고, 주문 화면은 국내 종목 전용이다.
 private struct UsWatchRow: View {
     @EnvironmentObject var model: AppModel
     @ObservedObject var quotes: WatchQuotes

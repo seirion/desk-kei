@@ -1,0 +1,57 @@
+import Testing
+import Foundation
+@testable import DeskKeiCore
+
+@Suite struct MeritzRealtimeTests {
+    private let tickJSON = """
+    {"header":{"tr_cd":"ohhts_exst_cntg","tr_key":"OQ@NVDA"},
+     "body":{"iscd":"OQ@NVDA","dely_yn":"0","prpr":"131.2500","vrss_sign":"5","prdy_vrss":"1.5000","rsfl_rt":"1.13"}}
+    """
+
+    @Test func decodesTick() {
+        guard case .tick(let t) = MeritzRealtimeDecoder.decode(tickJSON) else { Issue.record("not a tick"); return }
+        #expect(t.exchange == "OQ")
+        #expect(t.symbol == "NVDA")
+        #expect(t.price == 131.25)
+        #expect(t.change == 1.5)
+        #expect(t.rate == 1.13)
+        #expect(t.sign == "5")
+        #expect(!t.delayed)
+    }
+
+    @Test func negativeChangeFieldsAreStoredAsMagnitude() {
+        let raw = #"{"header":{},"body":{"iscd":"NY@BRK.B","dely_yn":"1","prpr":"480.10","vrss_sign":"5","prdy_vrss":"-2.00","rsfl_rt":"-0.41"}}"#
+        guard case .tick(let t) = MeritzRealtimeDecoder.decode(raw) else { Issue.record("not a tick"); return }
+        #expect(t.symbol == "BRK.B")
+        #expect(t.change == 2 && t.rate == 0.41)
+        #expect(t.delayed)
+    }
+
+    @Test func ackAndErrors() {
+        #expect(MeritzRealtimeDecoder.decode(#"{"header":{"tr_cd":"x","rsp_cd":"00000","rsp_msg":"ok"}}"#) == .ack(code: "00000", message: "ok"))
+        #expect(MeritzRealtimeDecoder.decode(#"{"header":{"rsp_cd":"WSC00106","rsp_msg":"bad tr_cd"}}"#) == .error(code: "WSC00106", message: "bad tr_cd"))
+        #expect(MeritzRealtimeDecoder.decode(#"{"rsp_cd":"EGW00121","rsp_msg":"invalid token"}"#) == .error(code: "EGW00121", message: "invalid token"))
+    }
+
+    @Test func ignoresNoise() {
+        #expect(MeritzRealtimeDecoder.decode("not json") == .ignored)
+        #expect(MeritzRealtimeDecoder.decode(#"{"header":{"tr_cd":"x"},"body":{}}"#) == .ignored)
+        #expect(MeritzRealtimeDecoder.decode(#"{"header":{},"body":{"iscd":"OQ@AAPL","prpr":"0"}}"#) == .ignored)
+    }
+
+    @Test func tickUpdatesQuoteKeepingRestFields() {
+        let base = UsQuote(price: 100, prevClose: 99, change: 1, rate: 1.01, sign: "2", nameKr: "엔비디아")
+        let down = base.applying(UsTick(exchange: "OQ", symbol: "NVDA", price: 97.5, change: 1.5, rate: 1.52, sign: "5"))
+        #expect(down.price == 97.5 && down.change == -1.5 && down.rate == -1.52 && down.sign == "5")
+        #expect(down.prevClose == 99 && down.nameKr == "엔비디아")
+        let up = base.applying(UsTick(exchange: "OQ", symbol: "NVDA", price: 101, change: 2, rate: 2.02, sign: "2"))
+        #expect(up.change == 2 && up.rate == 2.02 && up.direction == .up)
+        let flat = base.applying(UsTick(exchange: "OQ", symbol: "NVDA", price: 99, change: 0, rate: 0, sign: "3"))
+        #expect(flat.change == 0 && flat.direction == .flat)
+    }
+
+    @Test func prevCloseIsDerivedWhenUnknown() {
+        let q = UsQuote(price: 0).applying(UsTick(exchange: nil, symbol: "AAPL", price: 98, change: 2, rate: 2, sign: "5"))
+        #expect(q.prevClose == 100)
+    }
+}
