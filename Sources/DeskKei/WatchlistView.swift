@@ -252,10 +252,14 @@ private struct UsWatchRow: View {
                 Text(model.watchName(code)).fontWeight(.medium)
                 Text(symbol.symbol).font(.caption).foregroundStyle(.secondary)
                 Text(symbol.exchangeName).font(.caption2).foregroundStyle(.secondary)
-                switch UsMarketClock.session() {
-                case .premarket: Badge(text: "프리", color: .gray)
-                case .after: Badge(text: "애프터", color: .gray)
-                case .regular, .closed: EmptyView()
+                if quote?.daytime == true {
+                    Badge(text: "주간", color: .gray)
+                } else {
+                    switch UsMarketClock.session() {
+                    case .premarket: Badge(text: "프리", color: .gray)
+                    case .after: Badge(text: "애프터", color: .gray)
+                    case .regular, .closed: EmptyView()
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

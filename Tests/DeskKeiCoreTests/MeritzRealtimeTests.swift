@@ -33,6 +33,42 @@ import Foundation
         #expect(MeritzRealtimeDecoder.decode(#"{"rsp_cd":"EGW00121","rsp_msg":"invalid token"}"#) == .error(code: "EGW00121", message: "invalid token"))
     }
 
+    @Test func daytimeTickIsMarkedByTrCode() {
+        let raw = tickJSON.replacingOccurrences(of: "ohhts_exst_cntg", with: "ohhts_exst_cntd")
+        guard case .tick(let t) = MeritzRealtimeDecoder.decode(raw) else { Issue.record("not a tick"); return }
+        #expect(t.daytime)
+        let q = UsQuote(price: 130, prevClose: 132.75, nameKr: "엔비디아").applying(t)
+        #expect(q.daytime && q.price == 131.25 && q.change == -1.5 && q.prevClose == 132.75 && q.nameKr == "엔비디아")
+    }
+
+    @Test func daytimeQuoteIsUsedOnlyWhileMarketIsOpen() {
+        let s = UsSymbol(exchange: "OQ", symbol: "AAPL")
+        var data: [String: Any] = ["iscd": "AAPL", "dytm_prpr": "344.8500", "dytm_prdy_vrss_sign": "2",
+                                   "dytm_prdy_vrss": "2.8400", "dytm_prdy_ctrt": "0.83", "dytm_mkt_yn": "1"]
+        let t = UsTick.daytime(data, symbol: s)
+        #expect(t?.price == 344.85 && t?.change == 2.84 && t?.rate == 0.83 && t?.daytime == true)
+        data["dytm_mkt_yn"] = "0"
+        #expect(UsTick.daytime(data, symbol: s) == nil)
+    }
+
+    @Test func daytimeHours() {
+        func at(_ kst: String) -> Bool {
+            let f = DateFormatter()
+            f.locale = Locale(identifier: "en_US_POSIX")
+            f.timeZone = UsMarketClock.seoul
+            f.dateFormat = "yyyy-MM-dd HH:mm"
+            return UsMarketClock.isDaytime(f.date(from: kst)!)
+        }
+        #expect(!at("2026-12-21 09:59"))   // 월요일, 겨울은 10:00 시작
+        #expect(at("2026-12-21 10:00"))
+        #expect(at("2026-12-25 17:59"))    // 금요일
+        #expect(!at("2026-12-25 18:00"))
+        #expect(!at("2026-12-26 12:00"))   // 토요일
+        #expect(!at("2026-12-27 12:00"))   // 일요일
+        #expect(at("2026-07-15 09:00"))    // 여름은 09:00~17:00
+        #expect(!at("2026-07-15 17:00"))
+    }
+
     @Test func ignoresNoise() {
         #expect(MeritzRealtimeDecoder.decode("not json") == .ignored)
         #expect(MeritzRealtimeDecoder.decode(#"{"header":{"tr_cd":"x"},"body":{}}"#) == .ignored)
