@@ -233,10 +233,10 @@
     },
 
     // 주기적으로 다시 받은 최근 봉으로 마지막 봉을 고치고 새 봉을 잇는다. 이미 있는 것보다 오래된 봉은 무시한다.
-    updateBars: function (bars) {
+    updateBars: function (bars, allowEmpty) {
       var list = chart.getDataList();
-      if (!list.length || !barCallback) return;
-      var lastTimestamp = list[list.length - 1].timestamp;
+      if ((!list.length && !allowEmpty) || !barCallback) return;
+      var lastTimestamp = list.length ? list[list.length - 1].timestamp : 0;
       bars.forEach(function (bar) { if (bar.timestamp >= lastTimestamp) barCallback(bar); });
       notifyLatest();
     },

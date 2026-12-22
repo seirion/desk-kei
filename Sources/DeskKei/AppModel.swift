@@ -194,6 +194,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var priceLoading = false
     /// 관심종목의 시세·분봉. 체결마다 바뀌어 화면 전체가 아닌 관심종목 행만 구독한다.
     let quotes = WatchQuotes()
+    let fx = FxMarket()
 
     // 실시간 / 주문
     @Published private(set) var wsConnected = false
@@ -290,6 +291,7 @@ final class AppModel: ObservableObject {
         usTimer = Timer.scheduledTimer(withTimeInterval: Self.usRefreshSeconds, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refreshUsQuotes() }
         }
+        fx.start { [weak self] in self?.marketClient }
         let wake = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
                 self?.reconnectSocket()
@@ -899,7 +901,8 @@ final class AppModel: ObservableObject {
             }
         case .chart:
             // 미국 종목 차트는 실시간 연결이 없어 차트 화면이 주기적으로 조회한다.
-            socket.subscribeTrades(chartCode.isEmpty || UsSymbol(code: chartCode) != nil ? [] : [chartCode])
+            let streams = !chartCode.isEmpty && chartCode != FxSymbol.code && UsSymbol(code: chartCode) == nil
+            socket.subscribeTrades(streams ? [chartCode] : [])
         case .futures:
             // 거래 탭의 시세는 REST 로 주기적으로 조회하고, 호가만 실시간(최대 10호가)으로 받는다.
             socket.setFuturesBook(code: futuresCode.isEmpty ? nil : futuresCode, kind: futuresKind)

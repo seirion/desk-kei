@@ -92,7 +92,7 @@ struct StockSearchField: View {
             Button { choose(s) } label: {
                 HStack {
                     Text(s.name)
-                    Text(UsSymbol(code: s.code)?.symbol ?? s.code).font(.caption).foregroundStyle(.secondary)
+                    Text(s.code == FxSymbol.code ? FxSymbol.pair : UsSymbol(code: s.code)?.symbol ?? s.code).font(.caption).foregroundStyle(.secondary)
                     Spacer()
                 }
                 .padding(.horizontal, 8).padding(.vertical, 5)

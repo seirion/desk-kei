@@ -50,7 +50,8 @@ struct ChartTabView: View {
 
     private func select(code newCode: String, name newName: String) async {
         code = newCode
-        name = UsSymbol(code: newCode) != nil
+        let isFx = newCode == FxSymbol.code
+        name = isFx ? FxSymbol.name : UsSymbol(code: newCode) != nil
             ? (model.usIndex[newCode] != nil ? model.watchName(newCode) : newName)
             : (model.stocks[newCode]?.nameKr ?? newName)
         prefs.touch(code: newCode, name: name)
@@ -58,7 +59,7 @@ struct ChartTabView: View {
         currentPrice = nil
         model.chartStockChanged(code: newCode)
 
-        guard UsSymbol(code: newCode) == nil, let client = model.marketClient else { return }
+        guard !isFx, UsSymbol(code: newCode) == nil, let client = model.marketClient else { return }
         let p = try? await client.price(code: newCode)
         guard code == newCode else { return }   // 그 사이 다른 종목을 골랐으면 버린다
         currentPrice = p

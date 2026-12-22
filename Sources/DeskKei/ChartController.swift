@@ -23,6 +23,8 @@ final class ChartController: NSObject, ObservableObject {
     var client: () -> KisClient? = { nil }
     /// 미국 종목의 봉은 메리츠 해외시세로 받는다.
     var usClient: () -> MeritzClient? = { nil }
+    /// 원/달러는 앱이 모은 1분봉을 쓴다.
+    var fxBars: () -> [Candle] = { [] }
 
     private let prefsStore = JSONStore("chart.json")
     /// 저장된 지표를 되살리기 전에 오는 지표 알림(기본 지표)이 저장값을 덮어쓰지 않게 한다.
@@ -110,6 +112,12 @@ final class ChartController: NSObject, ObservableObject {
         usDaysAt = nil
         generation += 1
         let symbol = code
+        if symbol == FxSymbol.code {
+            errorMessage = nil
+            if case .minute = period {} else { setPeriod(.minute(1)) }
+            run("kei.setSymbol('\(symbol)', 2, 'Asia/Seoul')")
+            return
+        }
         guard let us = UsSymbol(code: symbol) else {
             run("kei.setSymbol('\(symbol)', 0, 'Asia/Seoul')")
             return
@@ -133,6 +141,12 @@ final class ChartController: NSObject, ObservableObject {
     private func loadBars(id: Int, loadType: String, timestamp: Double?, period: ChartPeriod, ticker: String) {
         guard loadType == "init" || loadType == "forward" else {
             deliver(id, bars: [], more: false)
+            return
+        }
+        if ticker == FxSymbol.code {
+            errorMessage = nil
+            let bars = loadType == "init" ? fxCandles(period) : []
+            deliver(id, bars: bars, more: false)
             return
         }
         if let us = UsSymbol(code: ticker) {
@@ -237,6 +251,19 @@ final class ChartController: NSObject, ObservableObject {
         } catch {
             // 다음 주기에 다시 시도한다. 처음 받아 온 봉은 그대로 보인다.
         }
+    }
+
+    private func fxCandles(_ period: ChartPeriod) -> [Candle] {
+        guard case .minute(let span) = period else { return [] }
+        return CandleSeries.aggregate(fxBars(), minutes: span)
+    }
+
+    /// 모은 값이 바뀌면 마지막 봉을 고치고 새 봉을 잇는다. 처음에 봉이 하나도 없었어도 그린다.
+    func refreshFx() {
+        guard ready, code == FxSymbol.code,
+              let data = try? JSONEncoder().encode(Array(fxCandles(period).suffix(3))),
+              let json = String(data: data, encoding: .utf8) else { return }
+        run("kei.updateBars(\(json), true)")
     }
 
     private func deliver(_ id: Int, bars: [Candle], more: Bool) {
