@@ -313,6 +313,11 @@ final class AppModel: ObservableObject {
             Task { @MainActor in self?.resumeCheck() }
         }
         observers.append(active)
+        // 창이 가려지거나 다시 보일 때: 미국 시세 연결을 닫거나 다시 연다.
+        let occlusion = NotificationCenter.default.addObserver(forName: NSApplication.didChangeOcclusionStateNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.refreshUsQuotes() }
+        }
+        observers.append(occlusion)
     }
 
     private func loadStocks() async {
@@ -631,11 +636,14 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// 관심종목 화면이 앞에 있을 때만 현재 그룹의 미국 종목(최대 20개)을 메리츠 실시간으로 구독한다.
-    /// 화면을 떠나거나 앱이 뒤로 가면 연결을 닫는다. 메리츠 계정이 바뀌면 새 연결로 갈아탄다.
+    /// 창이 조금이라도 보이는지. 다른 앱을 쓰는 중이어도 보이면 true, 최소화·숨김·완전히 가려지면 false.
+    private var isWindowVisible: Bool { NSApplication.shared.occlusionState.contains(.visible) }
+
+    /// 관심종목 화면이 보일 때만 현재 그룹의 미국 종목(최대 20개)을 메리츠 실시간으로 구독한다.
+    /// 화면을 떠나거나 창이 안 보이면 연결을 닫는다. 메리츠 계정이 바뀌면 새 연결로 갈아탄다.
     /// 15초 타이머와 화면 전환 때마다 불러서 계정·종목·화면 변화를 따라간다.
     private func syncUsStream() {
-        let wanted: [UsSymbol] = tab == .watchlist && NSApplication.shared.isActive ? currentUsSymbols : []
+        let wanted: [UsSymbol] = tab == .watchlist && isWindowVisible ? currentUsSymbols : []
         guard !wanted.isEmpty, let acc = usAccount else {
             usStream?.disconnect()
             usStream = nil
@@ -675,7 +683,7 @@ final class AppModel: ObservableObject {
     /// 15초마다: 관심종목 화면에서 현재 그룹에 미국 종목이 있으면 현재가를 다시 받는다. 실시간 체결이 최근에 온 종목은 건너뛴다.
     private func refreshUsQuotes() {
         syncUsStream()
-        guard tab == .watchlist, NSApplication.shared.isActive, usRefreshTask == nil, let client = usClient else { return }
+        guard tab == .watchlist, isWindowVisible, usRefreshTask == nil, let client = usClient else { return }
         let symbols = currentUsSymbols
         guard !symbols.isEmpty else { return }
         if UsMarketClock.session() == .closed, let at = usRefreshedAt, Date().timeIntervalSince(at) < 60 { return }
