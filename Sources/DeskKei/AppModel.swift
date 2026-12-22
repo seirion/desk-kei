@@ -626,7 +626,7 @@ final class AppModel: ObservableObject {
             if Task.isCancelled { return }
             if let at = usTickAt[s.code], Date().timeIntervalSince(at) < Self.usTickFreshSeconds { continue }
             do {
-                let q = try await client.usQuote(s)
+                let q = try await client.usCurrentQuote(s, base: quotes.usPrices[s.code])
                 guard activeGroup == group else { return }
                 quotes.setUsPrice(s.code, q)
                 priceLoadedAt = Date()
@@ -666,7 +666,7 @@ final class AppModel: ObservableObject {
             usStream = ws
             usStreamKey = key
         }
-        usStream?.setSymbols(wanted)
+        usStream?.setSymbols(wanted, daytime: UsMarketClock.isDaytime())
     }
 
     private func handleUsTick(_ symbol: UsSymbol, _ tick: UsTick) {
@@ -688,7 +688,7 @@ final class AppModel: ObservableObject {
         guard tab == .watchlist, isWindowVisible, usRefreshTask == nil, let client = usClient else { return }
         let symbols = currentUsSymbols
         guard !symbols.isEmpty else { return }
-        if UsMarketClock.session() == .closed, let at = usRefreshedAt, Date().timeIntervalSince(at) < 60 { return }
+        if UsMarketClock.session() == .closed, !UsMarketClock.isDaytime(), let at = usRefreshedAt, Date().timeIntervalSince(at) < 60 { return }
         let group = activeGroup
         usRefreshTask = Task { [weak self] in
             await self?.fetchUsQuotes(symbols, client: client, group: group)
@@ -763,7 +763,7 @@ final class AppModel: ObservableObject {
         if let s = UsSymbol(code: code) {
             guard let client = usClient else { return }
             Task {
-                if let q = try? await client.usQuote(s) { quotes.setUsPrice(code, q) }
+                if let q = try? await client.usCurrentQuote(s) { quotes.setUsPrice(code, q) }
                 if let bars = try? await client.usBars(s) { setUsChart(code, bars) }
             }
             return

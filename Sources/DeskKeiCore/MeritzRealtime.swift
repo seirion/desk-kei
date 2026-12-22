@@ -1,6 +1,6 @@
 import Foundation
 
-/// 메리츠 해외주식 실시간 체결 한 건(`ohhts_exst_cntg`). 등락은 크기만 담고 방향은 `sign` 으로 본다.
+/// 메리츠 해외주식 체결 한 건(정규장 `ohhts_exst_cntg`, 주간거래 `ohhts_exst_cntd`). 등락은 크기만 담고 방향은 `sign` 으로 본다.
 public struct UsTick: Equatable {
     /// 구독한 거래소와 심볼. 응답의 `iscd`(`OQ@NVDA`)에서 뗀다. 거래소가 없으면 nil.
     public var exchange: String?
@@ -11,8 +11,11 @@ public struct UsTick: Equatable {
     public var sign: String
     /// 지연 시세(`dely_yn` = 1)
     public var delayed: Bool
+    /// 주간거래 체결
+    public var daytime: Bool
 
-    public init(exchange: String?, symbol: String, price: Double, change: Double = 0, rate: Double = 0, sign: String = "3", delayed: Bool = false) {
+    public init(exchange: String?, symbol: String, price: Double, change: Double = 0, rate: Double = 0,
+                sign: String = "3", delayed: Bool = false, daytime: Bool = false) {
         self.exchange = exchange
         self.symbol = symbol
         self.price = price
@@ -20,6 +23,18 @@ public struct UsTick: Equatable {
         self.rate = rate
         self.sign = sign
         self.delayed = delayed
+        self.daytime = daytime
+    }
+
+    /// 주간거래 현재가 응답의 `data`. 주간장이 아니거나 값이 없으면 nil.
+    static func daytime(_ d: [String: Any], symbol s: UsSymbol) -> UsTick? {
+        let price = BrokerNumber.double(d["dytm_prpr"])
+        guard str(d["dytm_mkt_yn"]) == "1", !str(d["iscd"]).isEmpty, price > 0 else { return nil }
+        let sign = str(d["dytm_prdy_vrss_sign"])
+        return UsTick(exchange: s.exchange, symbol: s.apiSymbol.uppercased(), price: price,
+                      change: abs(BrokerNumber.double(d["dytm_prdy_vrss"])),
+                      rate: abs(BrokerNumber.double(d["dytm_prdy_ctrt"])),
+                      sign: sign.isEmpty ? "3" : sign, daytime: true)
     }
 }
 
@@ -61,7 +76,8 @@ public enum MeritzRealtimeDecoder {
                             change: abs(BrokerNumber.double(body["prdy_vrss"])),
                             rate: abs(BrokerNumber.double(body["rsfl_rt"])),
                             sign: sign.isEmpty ? "3" : sign,
-                            delayed: str(body["dely_yn"]) == "1"))
+                            delayed: str(body["dely_yn"]) == "1",
+                            daytime: str(header["tr_cd"]) == MeritzWebSocket.daytimeTrCode))
     }
 
     private static func message(_ d: [String: Any]) -> String {
@@ -84,6 +100,7 @@ extension UsQuote {
         q.change = signed
         q.rate = priceDirection(sign: t.sign) == .down ? -t.rate : (priceDirection(sign: t.sign) == .up ? t.rate : 0)
         q.sign = t.sign
+        q.daytime = t.daytime
         if prevClose <= 0 { q.prevClose = t.price - signed }
         return q
     }
@@ -97,8 +114,9 @@ extension UsQuote {
 public final class MeritzWebSocket: NSObject {
     public static let url = URL(string: "wss://openapi.imeritz.com:29443/websocket")!
     public static let maxSubscriptions = 20
-    /// 해외주식 정규장 체결. 주간거래·호가는 다른 tr_cd 라 구독하지 않는다.
-    static let trCode = "ohhts_exst_cntg"
+    /// 해외주식 정규장 체결과 주간거래 체결. 서로의 시간대에는 오지 않아 시간대에 맞는 하나만 구독한다(호가는 구독하지 않음).
+    static let regularTrCode = "ohhts_exst_cntg"
+    static let daytimeTrCode = "ohhts_exst_cntd"
 
     private let client: MeritzClient
     private let url: URL
@@ -106,7 +124,9 @@ public final class MeritzWebSocket: NSObject {
     private var task: URLSessionWebSocketTask?
     private var opened = false
     private var wanted: [String: UsSymbol] = [:]
-    private var subscribed = Set<String>()
+    private var daytime = false
+    /// 구독한 key → tr_cd
+    private var subscribed: [String: String] = [:]
     private var reconnectWork: DispatchWorkItem?
     private var pingTimer: Timer?
     private var failures = 0
@@ -130,8 +150,9 @@ public final class MeritzWebSocket: NSObject {
 
     static func key(_ s: UsSymbol) -> String { "\(s.exchange)@\(s.apiSymbol.uppercased())" }
 
-    /// 구독할 종목을 이 목록으로 맞춘다. 비어 있으면 연결을 닫는다.
-    public func setSymbols(_ symbols: [UsSymbol]) {
+    /// 구독할 종목을 이 목록으로 맞춘다. 비어 있으면 연결을 닫는다. `daytime` 이 바뀌면 같은 연결에서 구독 종류를 갈아 끼운다.
+    public func setSymbols(_ symbols: [UsSymbol], daytime: Bool = false) {
+        self.daytime = daytime
         var next: [String: UsSymbol] = [:]
         for s in symbols.prefix(Self.maxSubscriptions) { next[Self.key(s)] = s }
         wanted = next
@@ -153,7 +174,7 @@ public final class MeritzWebSocket: NSObject {
         task = nil
         if opened { onStatusChange?(false) }
         opened = false
-        subscribed = []
+        subscribed = [:]
         t?.cancel(with: .goingAway, reason: nil)
     }
 
@@ -190,7 +211,7 @@ public final class MeritzWebSocket: NSObject {
         stopPing()
         if opened { onStatusChange?(false) }
         opened = false
-        subscribed = []
+        subscribed = [:]
         guard !wanted.isEmpty else { return }
         failures += 1
         // 3초부터 두 배씩 늘려 최대 60초. 세션 한도 초과처럼 계속 거절되는 경우에 서버를 두드리지 않게 한다.
@@ -215,7 +236,7 @@ public final class MeritzWebSocket: NSObject {
                 // 토큰이 무효하면 버리고 구독을 새 토큰으로 다시 보낸다(한 번만).
                 tokenRetried = true
                 client.invalidateToken()
-                subscribed = []
+                subscribed = [:]
                 sync()
                 return
             }
@@ -237,34 +258,35 @@ public final class MeritzWebSocket: NSObject {
     /// 연결된 상태에서 구독 목록을 `wanted` 에 맞춘다. 토큰은 비동기로 받으므로 보낼 목록을 먼저 확정해 둔다.
     private func sync() {
         guard opened, let task else { return }
-        let add = wanted.filter { !subscribed.contains($0.key) }.map(\.key)
-        let remove = subscribed.filter { wanted[$0] == nil }
+        let code = daytime ? Self.daytimeTrCode : Self.regularTrCode
+        let add = wanted.keys.filter { subscribed[$0] != code }
+        let remove = subscribed.filter { wanted[$0.key] == nil || $0.value != code }
         guard !add.isEmpty || !remove.isEmpty else { return }
-        subscribed.formUnion(add)
-        subscribed.subtract(remove)
+        for k in remove.keys { subscribed[k] = nil }
+        for k in add { subscribed[k] = code }
         Task { [weak self, client] in
             do {
                 let token = try await client.accessToken()
                 DispatchQueue.main.async {
                     guard let self, self.task === task else { return }
-                    for k in remove { self.send(task, token: token, key: k, subscribe: false) }
-                    for k in add { self.send(task, token: token, key: k, subscribe: true) }
+                    for (k, old) in remove { self.send(task, token: token, trCode: old, key: k, subscribe: false) }
+                    for k in add { self.send(task, token: token, trCode: code, key: k, subscribe: true) }
                 }
             } catch {
                 let text = error.localizedDescription
                 DispatchQueue.main.async {
                     guard let self, self.task === task else { return }
-                    self.subscribed.subtract(add)
+                    for k in add { self.subscribed[k] = nil }
                     self.onError?(text)
                 }
             }
         }
     }
 
-    private func send(_ task: URLSessionWebSocketTask, token: String, key: String, subscribe: Bool) {
+    private func send(_ task: URLSessionWebSocketTask, token: String, trCode: String, key: String, subscribe: Bool) {
         let msg: [String: Any] = [
             "header": ["token": "Bearer \(token)", "tr_type": subscribe ? "1" : "2"],
-            "body": ["tr_cd": Self.trCode, "tr_key": key],
+            "body": ["tr_cd": trCode, "tr_key": key],
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: msg), let text = String(data: data, encoding: .utf8) else { return }
         task.send(.string(text)) { _ in }
@@ -292,7 +314,7 @@ extension MeritzWebSocket: URLSessionWebSocketDelegate {
     public func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didOpenWithProtocol protocol: String?) {
         guard task === webSocketTask else { return }
         opened = true
-        subscribed = []
+        subscribed = [:]
         onStatusChange?(true)
         startPing()
         sync()

@@ -149,9 +149,11 @@ public struct UsQuote: Equatable {
     public var sign: String
     public var currency: String
     public var nameKr: String
+    /// 가격과 등락이 주간거래 값인지
+    public var daytime: Bool
 
     public init(price: Double, prevClose: Double = 0, change: Double = 0, rate: Double = 0,
-                sign: String = "3", currency: String = "USD", nameKr: String = "") {
+                sign: String = "3", currency: String = "USD", nameKr: String = "", daytime: Bool = false) {
         self.price = price
         self.prevClose = prevClose
         self.change = change
@@ -159,6 +161,7 @@ public struct UsQuote: Equatable {
         self.sign = sign
         self.currency = currency
         self.nameKr = nameKr
+        self.daytime = daytime
     }
 
     public var direction: PriceDirection { priceDirection(sign: sign) }
@@ -205,6 +208,16 @@ public enum UsMarketClock {
         cal.timeZone = newYork
         cal.firstWeekday = 2
         return cal
+    }
+
+    /// 주간거래(한국 낮)가 열리는 시간대: 동부시간 20:00~04:00 중 다음 날이 평일인 밤. 공휴일은 구분하지 않는다.
+    public static func isDaytime(_ now: Date = Date()) -> Bool {
+        let c = calendar.dateComponents([.weekday, .hour, .minute], from: now)
+        guard let wd = c.weekday, let h = c.hour, let m = c.minute else { return false }
+        let minute = h * 60 + m
+        if minute >= endMinute { return (1...5).contains(wd) }   // 일~목 저녁
+        if minute < startMinute { return (2...6).contains(wd) }  // 월~금 새벽
+        return false
     }
 
     /// 동부시간 기준 평일의 프리·정규·애프터 구간. 공휴일은 구분하지 않는다.
@@ -268,6 +281,22 @@ extension MeritzClient {
             throw KisError("미국 종목 시세를 찾지 못했습니다: \(s.symbol)")
         }
         return quote
+    }
+
+    /// 화면에 보일 현재가. 주간거래 시간대에 주간장이 열려 있으면 주간거래 가격과 등락을, 아니면 일반 현재가를 돌려준다.
+    /// `base` 는 이미 받아 둔 시세로, 주간거래 동안 이름·전일 종가를 다시 조회하지 않으려고 넘긴다.
+    public func usCurrentQuote(_ s: UsSymbol, base: UsQuote? = nil, now: Date = Date()) async throws -> UsQuote {
+        if UsMarketClock.isDaytime(now), let tick = try? await usDaytimeTick(s) {
+            if let base { return base.applying(tick) }
+            return try await usQuote(s).applying(tick)
+        }
+        return try await usQuote(s)
+    }
+
+    /// 주간거래 현재가. 주간장이 아니거나(`dytm_mkt_yn` ≠ 1) 값이 없으면 nil.
+    func usDaytimeTick(_ s: UsSymbol) async throws -> UsTick? {
+        let body = try await usCall(path: "market/v1/overseas/prices/daytime", s, extra: [:])
+        return UsTick.daytime((body["data"] as? [String: Any]) ?? [:], symbol: s)
     }
 
     /// 오늘(최근 거래일) 10분봉 종가를 시간순으로. 한 페이지가 40봉이라 프리마켓 시작까지 3~4쪽을 받는다.
