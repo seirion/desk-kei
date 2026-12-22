@@ -47,7 +47,7 @@ actor TokenRequestGate {
 /// 인증과 잔고, 주식 주문·정정·취소·주문내역·주문가능 조회를 지원한다.
 ///
 /// 호출 한도(공지): REST 는 계좌(앱키) 하나당 초당 10건이며 모든 API 를 합산한다. 넘기면 EGW00200 으로 거절된다.
-/// 실시간(WebSocket)은 HTS ID 하나당 2세션이고 세션당 구독은 체결가·호가를 합쳐 20건이다. 이 앱은 메리츠 실시간을 쓰지 않는다.
+/// 실시간(WebSocket)은 HTS ID 하나당 2세션이고 세션당 구독은 체결가·호가를 합쳐 20건이다. 이 앱은 관심종목의 미국 종목 현재가에만 쓴다(`MeritzWebSocket`).
 public final class MeritzClient: TradingBroker {
     public static let baseURL = URL(string: "https://openapi.imeritz.com:9443")!
     /// REST 초당 호출 한도 (앱키당)
@@ -81,6 +81,9 @@ public final class MeritzClient: TradingBroker {
     // MARK: 인증
 
     public func verify() async throws { _ = try await accessToken() }
+
+    /// 저장된 토큰을 버린다. 서버가 무효라고 답했을 때 다음 요청에서 새로 받게 한다.
+    func invalidateToken() { tokens.clear() }
 
     func accessToken() async throws -> String {
         guard account.hasCredentials else { throw KisError.notConfigured }
