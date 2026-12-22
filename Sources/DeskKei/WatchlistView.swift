@@ -10,6 +10,10 @@ struct WatchlistView: View {
         VStack(spacing: 0) {
             groupTabs
             Divider()
+            if model.activeGroup == WatchlistFile.usGroup, model.marketClient != nil {
+                FxRow(fx: model.fx)
+                Divider()
+            }
             if let message = usNotice {
                 Text(message).font(.caption).foregroundStyle(.secondary).padding(.vertical, 4)
             }
@@ -108,6 +112,36 @@ private struct PriceLoadingLabel: View {
     var body: some View {
         Text("현재가 조회 중… (\(quotes.prices.count + quotes.usPrices.count)/\(total))")
             .font(.caption).foregroundStyle(.secondary).padding(.vertical, 4)
+    }
+}
+
+/// 원/달러 현재값. 누르면 차트로 간다.
+private struct FxRow: View {
+    @EnvironmentObject var model: AppModel
+    @ObservedObject var fx: FxMarket
+
+    var body: some View {
+        Button { model.goToChart(code: FxSymbol.code, name: FxSymbol.name) } label: {
+            HStack(spacing: 8) {
+                Text(FxSymbol.name).fontWeight(.medium)
+                if let quote = fx.quote {
+                    let change = quote.changeText
+                    Text(fmtDecimal(quote.price, decimals: 2))
+                    Text(change.text).font(.callout).foregroundStyle(color(for: change.direction))
+                } else {
+                    Text(fx.errorMessage.map { "환율을 받지 못했습니다: \($0)" } ?? "…")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+            }
+            .monospacedDigit()
+            .padding(.horizontal, 16)
+            .padding(.vertical, 7)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("원/달러 차트 보기")
     }
 }
 

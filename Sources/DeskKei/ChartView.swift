@@ -47,6 +47,12 @@ struct ChartView: View {
             header
             Divider()
             toolbar
+            if code == FxSymbol.code {
+                Text("앱이 켜져 있는 동안 5초마다 모은 값으로 만든 분봉입니다. 꺼져 있던 시간은 비어 있습니다.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16).padding(.bottom, 4)
+            }
             if let message = chart.errorMessage {
                 ErrorBanner(text: message).padding(8)
             }
@@ -55,6 +61,7 @@ struct ChartView: View {
         .onAppear {
             chart.client = client
             chart.usClient = usClient
+            chart.fxBars = { [fx = model.fx] in fx.bars }
             chart.show(code: code)
         }
         .onChange(of: code) {
@@ -62,6 +69,8 @@ struct ChartView: View {
             chart.show(code: $0)
         }
         .onReceive(live.$chartTrade.compactMap { $0 }) { chart.tick($0) }
+        // $revision 은 값이 바뀌기 직전에 알리므로 다음 런루프에서 읽는다.
+        .onReceive(model.fx.$revision.receive(on: RunLoop.main)) { _ in chart.refreshFx() }
         .task(id: "\(code)|\(active)") { await pollUs() }
     }
 
@@ -86,25 +95,29 @@ struct ChartView: View {
             (code: $0.us.code, name: $0.nameKr.isEmpty ? $0.nameEn : $0.nameKr)
         }
         let latin = query.first?.isLetter == true && query.allSatisfy(\.isASCII)
-        return Array((latin ? us + domestic : domestic + us).prefix(10))
+        let fx = FxSymbol.matches(query) ? [(code: FxSymbol.code, name: FxSymbol.name)] : []
+        return Array((fx + (latin ? us + domestic : domestic + us)).prefix(10))
     }
 
     // MARK: 상단 정보
 
     private var header: some View {
         let us = UsSymbol(code: code)
+        let isFx = code == FxSymbol.code
         return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(name.isEmpty ? "종목을 선택하세요" : name).font(.title3).fontWeight(.bold)
-                Text(us.map { "\($0.symbol) · \($0.exchangeName)" } ?? code).font(.caption).foregroundStyle(.secondary)
+                Text(isFx ? FxSymbol.pair : us.map { "\($0.symbol) · \($0.exchangeName)" } ?? code).font(.caption).foregroundStyle(.secondary)
                 Spacer()
-                if us != nil {
+                if isFx {
+                    FxPriceLabel(fx: model.fx)
+                } else if us != nil {
                     UsPriceLabel(quote: usQuote)
                 } else {
                     PriceLabel(live: live, code: code, currentPrice: currentPrice)
                 }
             }
-            CandleReadoutView(readout: chart.readout, period: chart.period, isUs: us != nil)
+            CandleReadoutView(readout: chart.readout, period: chart.period, isUs: us != nil, isFx: isFx)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
@@ -115,7 +128,8 @@ struct ChartView: View {
     private var toolbar: some View {
         HStack(spacing: 10) {
             Picker("주기", selection: Binding(get: { chart.period }, set: { chart.setPeriod($0) })) {
-                ForEach(Self.periods, id: \.label) { Text($0.label).tag($0.period) }
+                // 원/달러는 과거 일봉 없이 모은 분봉만 있다.
+                ForEach(Self.periods.filter { code != FxSymbol.code || $0.period.isMinute }, id: \.label) { Text($0.label).tag($0.period) }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
@@ -192,12 +206,36 @@ private struct UsPriceLabel: View {
     }
 }
 
+private struct FxPriceLabel: View {
+    @ObservedObject var fx: FxMarket
+
+    var body: some View {
+        if let quote = fx.quote {
+            let change = quote.changeText
+            HStack(spacing: 6) {
+                Text(fmtDecimal(quote.price, decimals: 2)).font(.title2).fontWeight(.bold)
+                Text(change.text).font(.callout)
+            }
+            .foregroundStyle(color(for: change.direction))
+            .monospacedDigit()
+        }
+    }
+}
+
+private extension ChartPeriod {
+    var isMinute: Bool {
+        if case .minute = self { return true }
+        return false
+    }
+}
+
 /// 마우스가 가리키는 봉(없으면 최근 봉)의 시·고·저·종·거래량. 마우스 이동마다 바뀌므로 분리해 둔다.
 /// 미국 종목은 동부시간으로 시각을, 소수 둘째 자리(1달러 미만은 넷째 자리)까지 가격을 보여 준다.
 private struct CandleReadoutView: View {
     @ObservedObject var readout: ChartReadout
     let period: ChartPeriod
     var isUs = false
+    var isFx = false
 
     private static let minuteFormat = timeFormatter("MM/dd HH:mm", "Asia/Seoul")
     private static let dayFormat = timeFormatter("yyyy/MM/dd", "Asia/Seoul")
@@ -212,7 +250,8 @@ private struct CandleReadoutView: View {
     }
 
     private func price(_ v: Double, reference: Double) -> String {
-        isUs ? fmtDecimal(v, decimals: reference < 1 ? 4 : 2) : fmt(Int(v.rounded()))
+        if isFx { return fmtDecimal(v, decimals: 2) }
+        return isUs ? fmtDecimal(v, decimals: reference < 1 ? 4 : 2) : fmt(Int(v.rounded()))
     }
 
     var body: some View {
@@ -223,7 +262,7 @@ private struct CandleReadoutView: View {
                 value("고", price(c.high, reference: c.close), .up)
                 value("저", price(c.low, reference: c.close), .down)
                 value("종", price(c.close, reference: c.close), .primary)
-                value("량", fmt(c.volume), .primary)
+                if !isFx { value("량", fmt(c.volume), .primary) }
             }
             .font(.callout).monospacedDigit()
         } else {
