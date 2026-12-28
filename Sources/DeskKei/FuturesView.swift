@@ -155,10 +155,8 @@ struct FuturesView: View {
         let expiries = catalog.expiries(underlying: ins.underlyingCode, kind: ins.kind)
         let strikes = ins.kind.isOption ? catalog.strikes(underlying: ins.underlyingCode, kind: ins.kind, expiry: ins.expiry) : []
         return HStack(spacing: 10) {
-            Picker("종류", selection: Binding(get: { ins.kind }, set: { resolve(kind: $0) })) {
-                ForEach(FuturesKind.allCases) { Text($0.label).tag($0) }
-            }
-            .pickerStyle(.segmented)
+            SegmentedPicker(title: "종류", segments: FuturesKind.allCases.map { .init(value: $0, title: $0.label) },
+                            selection: ins.kind) { resolve(kind: $0) }
             .labelsHidden()
             .frame(width: 200)
 

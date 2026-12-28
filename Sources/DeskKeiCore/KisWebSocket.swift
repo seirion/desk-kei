@@ -7,7 +7,6 @@ public final class KisWebSocket: NSObject {
 
     private let approvalKey: String
     private let customerId: String
-    private var session: URLSession!
     private var task: URLSessionWebSocketTask?
     private var decoder = RealtimeDecoder()
     private var wantsConnection = false
@@ -31,7 +30,6 @@ public final class KisWebSocket: NSObject {
         self.approvalKey = approvalKey
         self.customerId = customerId
         super.init()
-        session = URLSession(configuration: .default, delegate: self, delegateQueue: .main)
     }
 
     // MARK: 연결
@@ -40,9 +38,12 @@ public final class KisWebSocket: NSObject {
         wantsConnection = true
         guard task == nil else { return }
         decoder = RealtimeDecoder()
+        // 연결마다 세션을 따로 만든다. 세션은 무효화되기 전까지 delegate(self)와 끝난 task 를 붙들고 있다.
+        let session = URLSession(configuration: .default, delegate: self, delegateQueue: .main)
         let t = session.webSocketTask(with: Self.url)
         task = t
         t.resume()
+        session.finishTasksAndInvalidate()
         receive(t)
     }
 

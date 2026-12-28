@@ -8,12 +8,11 @@ struct FuturesRootView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker("선물/옵션 화면", selection: $model.futuresSubTab) {
-                ForEach(FuturesSubTab.allCases) { sub in
-                    Text(sub == .favorites ? "\(sub.title) (\(model.futuresFavorites.items.count))" : sub.title).tag(sub)
-                }
-            }
-            .pickerStyle(.segmented)
+            SegmentedPicker(title: "선물/옵션 화면",
+                            segments: FuturesSubTab.allCases.map { sub in
+                                .init(value: sub, title: sub == .favorites ? "\(sub.title) (\(model.futuresFavorites.items.count))" : sub.title)
+                            },
+                            selection: model.futuresSubTab) { model.futuresSubTab = $0 }
             .labelsHidden()
             .frame(width: 240)
             .padding(.vertical, 8)

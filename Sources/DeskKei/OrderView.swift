@@ -40,10 +40,8 @@ struct OrderView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker("", selection: $subTab) {
-                ForEach(OrderSubTab.allCases) { Text($0.rawValue).tag($0) }
-            }
-            .pickerStyle(.segmented)
+            SegmentedPicker(segments: OrderSubTab.allCases.map { .init(value: $0, title: $0.rawValue) },
+                            selection: subTab) { subTab = $0 }
             .labelsHidden()
             .frame(width: 300)
             .padding(10)
