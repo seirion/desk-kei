@@ -426,7 +426,7 @@ struct OrderView: View {
         if let holdingQty { inputQty = String(holdingQty) }
     }
 
-    /// 주문을 낼 수 있는 계정인지. 키움은 아직 주문을 지원하지 않는다.
+    /// 주문을 낼 수 있는 계정인지
     private var canOrder: Bool { model.account.broker.supportsTrading }
 
     private func askConfirm() {

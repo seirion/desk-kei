@@ -1,7 +1,8 @@
 import Foundation
 
-/// 키움증권 REST API 클라이언트 (https://api.kiwoom.com). 인증과 잔고 조회를 지원한다.
-public final class KiwoomClient: BrokerClient {
+/// 키움증권 REST API 클라이언트 (https://api.kiwoom.com). 인증, 잔고, 주식 주문·정정·취소·주문내역을 지원한다.
+/// 계좌는 앱키(토큰)에 묶여 있어 주문 요청에는 계좌번호를 보내지 않는다.
+public final class KiwoomClient: TradingBroker {
     public static let baseURL = URL(string: "https://api.kiwoom.com")!
     /// 토큰이 무효할 때 서버가 주는 return_code
     static let tokenErrorCode = 3
@@ -54,6 +55,9 @@ public final class KiwoomClient: BrokerClient {
     func call(path: String, apiId: String, body: [String: String], nextKey: String = "") async throws -> (json: [String: Any], next: String?) {
         func attempt() async throws -> (json: [String: Any], next: String?) {
             let token = try await accessToken()
+            // 호출 한도는 TR 당 초당 5건이고, 계좌 조회 TR(kt000xx)은 1건이다.
+            await RequestRateLimiter.shared.wait(key: "kiwoom:\(account.appKey.prefix(12)):\(apiId)",
+                                                 perSecond: apiId.hasPrefix("kt000") ? 1 : 5)
             let (json, http) = try await BrokerHTTP.post(session: session, url: Self.baseURL.appendingPathComponent(path), headers: [
                 "authorization": "Bearer \(token)",
                 "api-id": apiId,
@@ -157,6 +161,138 @@ public final class KiwoomClient: BrokerClient {
         let d2 = BrokerNumber.int(d["d2_entra"])
         summary.depositAmount = d2 != 0 ? d2 : BrokerNumber.int(d["100stk_ord_alow_amt"])
         return (assets, summary)
+    }
+}
+
+// MARK: - 주문
+
+extension KiwoomClient {
+    static let orderPath = "api/dostk/ordr"
+    static let accountPath = "api/dostk/acnt"
+
+    /// kt10000 매수 / kt10001 매도. 거래소는 키움이 고르는 SOR 로 보낸다. 매매구분 0:보통(지정가), 3:시장가.
+    public func placeOrder(_ req: OrderRequest) async throws -> OrderResult {
+        let market = req.type == .market
+        return try await order(apiId: req.side == .buy ? "kt10000" : "kt10001", body: [
+            "dmst_stex_tp": "SOR",
+            "stk_cd": req.code,
+            "ord_qty": String(req.qty),
+            "ord_uv": market ? "" : String(req.price),
+            "trde_tp": market ? "3" : "0",
+            "cond_uv": "",
+        ])
+    }
+
+    /// kt10002 정정. `qty` 가 잔량과 같으면 "0"(잔량 전부)으로 보낸다. 조회한 뒤 일부가 체결돼도 거절되지 않게 하려는 것이다.
+    public func modify(_ item: DailyOrderItem, qty: Int, price: Int) async throws -> OrderResult {
+        guard price > 0 else { throw KisError("정정할 단가를 입력해 주세요.") }
+        return try await order(apiId: "kt10002", body: [
+            "dmst_stex_tp": Self.exchange(item.exchange),
+            "orig_ord_no": item.orderNo,
+            "stk_cd": item.code,
+            "mdfy_qty": qty == item.remainQty ? "0" : String(qty),
+            "mdfy_uv": String(price),
+            "mdfy_cond_uv": "",
+        ])
+    }
+
+    /// kt10003 취소 (잔량 전부)
+    public func cancel(_ item: DailyOrderItem) async throws -> OrderResult {
+        try await order(apiId: "kt10003", body: [
+            "dmst_stex_tp": Self.exchange(item.exchange),
+            "orig_ord_no": item.orderNo,
+            "stk_cd": item.code,
+            "cncl_qty": "0",
+        ])
+    }
+
+    private func order(apiId: String, body: [String: String]) async throws -> OrderResult {
+        let json = try await call(path: Self.orderPath, apiId: apiId, body: body).json
+        return OrderResult(orderNo: str(json["ord_no"]).trimmingCharacters(in: .whitespaces), time: MarketClock.timeString())
+    }
+
+    /// 정정·취소는 원주문의 거래소로 보낸다. 알 수 없는 값이면 앱이 주문을 내는 SOR 로 본다.
+    static func exchange(_ text: String) -> String {
+        ["KRX", "NXT", "SOR"].contains(text) ? text : "SOR"
+    }
+
+    /// kt00007 당일 주문체결내역 (qry_tp 1:주문순, 3:미체결, 4:체결내역만)
+    public func dailyOrders(_ filter: CcldFilter) async throws -> [DailyOrderItem] {
+        let query: String
+        switch filter {
+        case .all: query = "1"
+        case .executed: query = "4"
+        case .pending: query = "3"
+        }
+        let body = [
+            "ord_dt": MarketClock.todayString(),
+            "qry_tp": query,
+            "stk_bond_tp": "1",
+            "sell_tp": "0",
+            "stk_cd": "",
+            "fr_ord_no": "",
+            "dmst_stex_tp": "%",
+        ]
+        var rows: [[String: Any]] = []
+        var next = ""
+        for _ in 0..<Self.maxPages {
+            let r = try await call(path: Self.accountPath, apiId: "kt00007", body: body, nextKey: next)
+            rows += (r.json["acnt_ord_cntr_prps_dtl"] as? [[String: Any]]) ?? []
+            guard let key = r.next, key != next else { break }
+            next = key
+        }
+        return Self.makeOrders(rows, filter: filter)
+    }
+
+    static func makeOrders(_ rows: [[String: Any]], filter: CcldFilter) -> [DailyOrderItem] {
+        rows.compactMap { o in
+            func text(_ key: String) -> String { str(o[key]).trimmingCharacters(in: .whitespaces) }
+            let side = text("io_tp_nm")
+            // 취소 요청 자체도 한 줄로 온다. 남은 수량이 있는 주문으로 보지 않는다.
+            let canceled = text("mdfy_cncl").contains("취소") || side.contains("취소")
+            let execQty = abs(BrokerNumber.int(o["cntr_qty"]))
+            let remain = canceled ? 0 : abs(BrokerNumber.int(o["ord_remnq"]))
+            switch filter {
+            case .all: break
+            case .executed: guard execQty > 0 else { return nil }
+            case .pending: guard remain > 0 else { return nil }
+            }
+            let avg = abs(BrokerNumber.double(o["cntr_uv"]))
+            let status: String
+            if canceled { status = "취소" }
+            else if remain > 0 { status = execQty > 0 ? "일부체결" : "미체결" }
+            else if execQty > 0 { status = "체결" }
+            else { status = text("acpt_tp").contains("거부") ? "거부" : "종료" }
+            return DailyOrderItem(
+                orderNo: text("ord_no"),
+                code: text("stk_cd").removingPrefix("A"),
+                nameKr: text("stk_nm"),
+                side: side.contains("매수") ? .buy : .sell,
+                orderQty: abs(BrokerNumber.int(o["ord_qty"])),
+                orderPrice: abs(BrokerNumber.int(o["ord_uv"])),
+                execQty: execQty,
+                execAvgPrice: avg,
+                execAmount: Int((avg * Double(execQty)).rounded()),
+                remainQty: remain,
+                orderTime: text("ord_tm").replacingOccurrences(of: ":", with: ""),
+                status: status,
+                orderType: text("trde_tp"),
+                exchange: text("dmst_stex_tp"),
+                canceled: canceled
+            )
+        }
+    }
+
+    /// kt00011 주문가능수량. 미수를 쓰지 않는 수량·금액을 보여 준다.
+    public func buyableInfo(code: String, price: Int) async throws -> BuyableInfo? {
+        let json = try await call(path: Self.accountPath, apiId: "kt00011", body: ["stk_cd": code, "uv": String(price)]).json
+        return Self.makeBuyable(json)
+    }
+
+    static func makeBuyable(_ json: [String: Any]) -> BuyableInfo? {
+        guard !str(json["min_ord_alowq"]).isEmpty else { return nil }
+        return BuyableInfo(maxBuyQty: BrokerNumber.int(json["min_ord_alowq"]),
+                           buyableAmount: BrokerNumber.int(json["min_ord_alow_amt"]))
     }
 }
 
