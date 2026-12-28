@@ -55,7 +55,7 @@ public enum BrokerClients {
 }
 
 extension BrokerClients {
-    /// 주문까지 되는 클라이언트(KIS·KB). 인증 정보가 비어 있거나 주문을 지원하지 않는 증권사면 nil.
+    /// 주문까지 되는 클라이언트(KIS·키움·KB·메리츠). 인증 정보가 비어 있거나 주문을 지원하지 않는 증권사면 nil.
     public static func makeTrading(_ account: BrokerAccount, session: URLSession = .shared,
                                    tokenStore: JSONStore = JSONStore("tokens.json")) -> TradingBroker? {
         make(account, session: session, tokenStore: tokenStore) as? TradingBroker

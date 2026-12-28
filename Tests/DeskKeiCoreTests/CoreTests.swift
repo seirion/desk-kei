@@ -32,7 +32,7 @@ import CommonCrypto
 
 @Suite struct BrokerCapabilityTests {
     @Test func tradingSupportFollowsTheBroker() {
-        #expect(Broker.kis.supportsTrading && Broker.kb.supportsTrading && Broker.meritz.supportsTrading && !Broker.kiwoom.supportsTrading)
+        #expect(Broker.kis.supportsTrading && Broker.kb.supportsTrading && Broker.meritz.supportsTrading && Broker.kiwoom.supportsTrading)
         #expect(Broker.kis.supportsFutures && !Broker.kb.supportsFutures && !Broker.meritz.supportsFutures)
         #expect(Broker.kis.supportsQuantityChange && Broker.meritz.supportsQuantityChange && !Broker.kb.supportsQuantityChange)
     }
