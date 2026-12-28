@@ -24,13 +24,10 @@ struct ContentView: View {
         }
         .toolbar {
             ToolbarItem(placement: .principal) {
-                Picker("화면", selection: $model.tab) {
-                    ForEach(AppTab.allCases) { tab in
-                        Label(tab.title, systemImage: tab.symbol).tag(tab)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .frame(width: 480)
+                SegmentedPicker(title: "화면",
+                                segments: AppTab.allCases.map { .init(value: $0, title: $0.title, symbol: $0.symbol) },
+                                selection: model.tab) { model.tab = $0 }
+                    .frame(width: 480)
             }
             ToolbarItemGroup(placement: .primaryAction) {
                 Text(model.wsConnected ? "● 실시간" : "○ 대기")

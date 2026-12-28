@@ -37,11 +37,8 @@ struct AssetsView: View {
                 HStack {
                     Text("보유 종목 (\(assets.count))").font(.headline)
                     Spacer()
-                    Picker("", selection: $showDaily) {
-                        Text("총수익").tag(false)
-                        Text("일간수익").tag(true)
-                    }
-                    .pickerStyle(.segmented)
+                    SegmentedPicker(segments: [.init(value: false, title: "총수익"), .init(value: true, title: "일간수익")],
+                                    selection: showDaily) { showDaily = $0 }
                     .labelsHidden()
                     .frame(width: 160)
                     if loading { ProgressView().controlSize(.small) }

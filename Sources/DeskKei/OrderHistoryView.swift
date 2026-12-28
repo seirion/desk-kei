@@ -17,10 +17,8 @@ struct OrderHistoryView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Picker("", selection: $filter) {
-                    ForEach(CcldFilter.allCases) { Text($0.label).tag($0) }
-                }
-                .pickerStyle(.segmented)
+                SegmentedPicker(segments: CcldFilter.allCases.map { .init(value: $0, title: $0.label) },
+                                selection: filter) { filter = $0 }
                 .labelsHidden()
                 .frame(width: 220)
                 Button { Task { await load() } } label: { Image(systemName: "arrow.clockwise") }

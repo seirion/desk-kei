@@ -120,7 +120,6 @@ public final class MeritzWebSocket: NSObject {
 
     private let client: MeritzClient
     private let url: URL
-    private var session: URLSession!
     private var task: URLSessionWebSocketTask?
     private var opened = false
     private var wanted: [String: UsSymbol] = [:]
@@ -141,7 +140,6 @@ public final class MeritzWebSocket: NSObject {
         self.client = client
         self.url = url
         super.init()
-        session = URLSession(configuration: .default, delegate: self, delegateQueue: .main)
     }
 
     deinit { pingTimer?.invalidate() }
@@ -180,9 +178,12 @@ public final class MeritzWebSocket: NSObject {
 
     private func connect() {
         guard task == nil else { return }
+        // 연결마다 세션을 따로 만든다. 세션은 무효화되기 전까지 delegate(self)와 끝난 task 를 붙들고 있다.
+        let session = URLSession(configuration: .default, delegate: self, delegateQueue: .main)
         let t = session.webSocketTask(with: url)
         task = t
         t.resume()
+        session.finishTasksAndInvalidate()
         receive(t)
     }
 

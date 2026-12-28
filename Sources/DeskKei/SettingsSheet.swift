@@ -18,10 +18,8 @@ struct SettingsSheet: View {
             HStack {
                 Text("설정").font(.headline)
                 Spacer()
-                Picker("분류", selection: $model.settingsTab) {
-                    ForEach(SettingsTab.allCases) { Text($0.title).tag($0) }
-                }
-                .pickerStyle(.segmented)
+                SegmentedPicker(title: "분류", segments: SettingsTab.allCases.map { .init(value: $0, title: $0.title) },
+                                selection: model.settingsTab) { model.settingsTab = $0 }
                 .labelsHidden()
                 .frame(width: 160)
                 .disabled(editingAccount)
@@ -68,10 +66,8 @@ private struct GeneralPane: View {
             row("앱 버전") { Text(version) }
 
             row("화면 모드") {
-                Picker("화면 모드", selection: $model.appearance) {
-                    ForEach(AppearanceMode.allCases) { Text($0.title).tag($0) }
-                }
-                .pickerStyle(.segmented)
+                SegmentedPicker(title: "화면 모드", segments: AppearanceMode.allCases.map { .init(value: $0, title: $0.title) },
+                                selection: model.appearance) { model.appearance = $0 }
                 .labelsHidden()
                 .frame(width: 220)
             }

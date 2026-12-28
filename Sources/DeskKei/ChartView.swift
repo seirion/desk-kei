@@ -127,11 +127,10 @@ struct ChartView: View {
 
     private var toolbar: some View {
         HStack(spacing: 10) {
-            Picker("주기", selection: Binding(get: { chart.period }, set: { chart.setPeriod($0) })) {
-                // 원/달러는 과거 일봉 없이 모은 분봉만 있다.
-                ForEach(Self.periods.filter { code != FxSymbol.code || $0.period.isMinute }, id: \.label) { Text($0.label).tag($0.period) }
-            }
-            .pickerStyle(.segmented)
+            // 원/달러는 과거 일봉 없이 모은 분봉만 있다.
+            SegmentedPicker(title: "주기",
+                            segments: Self.periods.filter { code != FxSymbol.code || $0.period.isMinute }.map { .init(value: $0.period, title: $0.label) },
+                            selection: chart.period) { chart.setPeriod($0) }
             .labelsHidden()
             .frame(width: 420)
 
