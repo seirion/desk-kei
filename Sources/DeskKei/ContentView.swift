@@ -59,7 +59,7 @@ struct ContentView: View {
 }
 
 /// 시세를 받을 KIS 계정이 없을 때 시세·주문 화면 위에 보여 주는 안내.
-/// 키움·KB 계정은 시세를 직접 받지 못하고 KIS 계정의 키로 받는다.
+/// KIS 가 아닌 계정은 시세를 직접 받지 못하고 KIS 계정의 키로 받는다.
 struct NeedsMarketAccountNotice: View {
     @EnvironmentObject var model: AppModel
     let broker: Broker
