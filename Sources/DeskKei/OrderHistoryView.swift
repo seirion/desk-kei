@@ -140,7 +140,12 @@ struct OrderHistoryView: View {
         loading = true
         defer { loading = false }
         do {
-            items = try await client.dailyOrders(filter)
+            items = try await client.dailyOrders(filter).map { item in
+                // LS 는 종목명을 주지 않는다.
+                var item = item
+                if item.nameKr.isEmpty { item.nameKr = model.stocks[item.code]?.nameKr ?? item.code }
+                return item
+            }
             error = nil
         } catch {
             self.error = error.localizedDescription

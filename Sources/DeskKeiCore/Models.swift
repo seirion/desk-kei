@@ -2,7 +2,7 @@ import Foundation
 
 /// 지원하는 증권사
 public enum Broker: String, Codable, CaseIterable, Identifiable, Hashable {
-    case kis, kiwoom, kb, meritz
+    case kis, kiwoom, kb, meritz, ls
 
     public var id: String { rawValue }
 
@@ -12,13 +12,14 @@ public enum Broker: String, Codable, CaseIterable, Identifiable, Hashable {
         case .kiwoom: return "키움증권"
         case .kb: return "KB증권"
         case .meritz: return "메리츠증권"
+        case .ls: return "LS증권"
         }
     }
 
     /// 계정 입력 화면의 App Secret 칸 이름
     public var secretLabel: String { self == .kiwoom ? "Secret Key" : "App Secret" }
 
-    /// 계좌번호가 꼭 있어야 하는지. KIS 는 조회만 할 때 없어도 되고, KB·메리츠는 앱키에 계좌가 묶여 있어 번호를 쓰지 않는다.
+    /// 계좌번호가 꼭 있어야 하는지. KIS 는 조회만 할 때 없어도 되고, KB·메리츠·LS 는 앱키에 계좌가 묶여 있어 번호를 쓰지 않는다.
     public var requiresAccountNo: Bool { self == .kiwoom }
 
     /// 계좌 비밀번호가 필요한 증권사 (키움 잔고 조회 요청에 들어간다)
@@ -28,7 +29,7 @@ public enum Broker: String, Codable, CaseIterable, Identifiable, Hashable {
     public var usesUserId: Bool { self == .kis }
 
     /// 주식 주문·정정·취소·주문내역을 지원하는지
-    public var supportsTrading: Bool { self == .kis || self == .kiwoom || self == .kb || self == .meritz }
+    public var supportsTrading: Bool { self == .kis || self == .kiwoom || self == .kb || self == .meritz || self == .ls }
 
     /// 선물옵션 시세·주문을 지원하는지 (시세는 KIS 계정 키로 받고 주문은 KIS 계정만 낸다)
     public var supportsFutures: Bool { self == .kis }

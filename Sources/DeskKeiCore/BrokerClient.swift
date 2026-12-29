@@ -50,12 +50,13 @@ public enum BrokerClients {
         case .kiwoom: return KiwoomClient(account: account, session: session, tokenStore: tokenStore)
         case .kb: return KbClient(account: account, session: session, tokenStore: tokenStore)
         case .meritz: return MeritzClient(account: account, session: session, tokenStore: tokenStore)
+        case .ls: return LsClient(account: account, session: session, tokenStore: tokenStore)
         }
     }
 }
 
 extension BrokerClients {
-    /// 주문까지 되는 클라이언트(KIS·키움·KB·메리츠). 인증 정보가 비어 있거나 주문을 지원하지 않는 증권사면 nil.
+    /// 주문까지 되는 클라이언트(KIS·키움·KB·메리츠·LS). 인증 정보가 비어 있거나 주문을 지원하지 않는 증권사면 nil.
     public static func makeTrading(_ account: BrokerAccount, session: URLSession = .shared,
                                    tokenStore: JSONStore = JSONStore("tokens.json")) -> TradingBroker? {
         make(account, session: session, tokenStore: tokenStore) as? TradingBroker
